@@ -1,0 +1,21 @@
+# Pilot, compaction arm only: 30 TBLite tasks, 3 rollouts each, compacting at 12k tokens.
+# It measures rollout noise and how often the context reaches the threshold.
+#
+#   uv run vf-eval @ configs/pilot_12k.toml
+model = "deepseek/deepseek-v4.1-flash"
+num_rollouts = 3
+num_tasks = 30
+shuffle = true
+
+[env.taskset]
+id = "openthoughts-tblite"
+
+[env.agent.harness]
+id = "rlm-refine"
+version = "b90b1f8baff7dac87308dbd954707680179c4e5f"
+
+[env.agent.harness.policy]
+summarize_at_tokens = 12000
+
+[env.agent.runtime]
+type = "prime"

@@ -3,11 +3,16 @@
     python compare.py a=outputs/<run>/traces.jsonl b=outputs/<run>/traces.jsonl
     python compare.py --metric=required_tests_passed a=... b=...
     python compare.py --metric=cost a=... b=...
+    python compare.py --pressured-by=a a=... b=...
 
 Rollouts whose trace carries an error (provider failures, for example) are left out;
 tasks are paired over those with a scored rollout in every arm. Differences are per-task
 means of the reward, of a numeric trace metric with `--metric`, or of the rollout's cost
 in dollars with `--metric=cost`, with 95% intervals bootstrapped over tasks.
+
+`--pressured-by=<arm>` compares only the tasks where a rollout of that arm reached its
+context threshold (it compacted or rolled back), the tasks context management can
+affect. Name a baseline arm, so the subset isn't chosen by the treatment.
 
 Cost is what the provider billed for the task model's calls (each call's `usage.cost`,
 cached reads at their discount). Verifiers' `num_total_tokens` counts each distinct
@@ -23,9 +28,15 @@ from collections import Counter, defaultdict
 
 SESSION_METRICS = (
     "num_compactions",
+    "num_context_edits",
+    "num_context_edits_rejected",
+    "num_context_rollbacks",
+    "context_edit_tokens_removed",
     "num_harness_writes",
     "num_harness_writes_global",
 )
+PRESSURE_METRICS = ("num_compactions", "num_context_rollbacks")
+"""A rollout whose context reached the threshold did one of these at least once."""
 """nano-rlm session metrics totalled per arm."""
 
 
@@ -68,11 +79,14 @@ def bootstrap(diffs: list[float], n: int = 10_000) -> tuple[float, float, float]
 
 def main(args: list[str]) -> None:
     metric = "reward"
+    pressured_by = None
     paths = {}
     for arg in args:
         key, value = arg.split("=", 1)
         if key == "--metric":
             metric = value
+        elif key == "--pressured-by":
+            pressured_by = value
         else:
             paths[key] = value
     arms = {name: load(path, metric) for name, path in paths.items()}
@@ -103,8 +117,17 @@ def main(args: list[str]) -> None:
         for r in rows:
             per_task[name][r["task"]].append(r["value"])
     tasks = sorted(set.intersection(*(set(t) for t in per_task.values())))
+    subset = ""
+    if pressured_by is not None:
+        pressured = {
+            r["task"]
+            for r in scored[pressured_by]
+            if any(r["metrics"].get(k) for k in PRESSURE_METRICS)
+        }
+        tasks = [t for t in tasks if t in pressured]
+        subset = f", where a rollout of {pressured_by} reached its context threshold"
     means = {name: {t: st.mean(per_task[name][t]) for t in tasks} for name in arms}
-    print(f"\nPaired over {len(tasks)} tasks scored in every arm.\n")
+    print(f"\nPaired over {len(tasks)} tasks scored in every arm{subset}.\n")
     print(f"| arm | mean {metric} |")
     print("|---|---|")
     for name in arms:

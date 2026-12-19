@@ -1,0 +1,21 @@
+# Three OpenThoughts TBLite tasks in edit mode: the agent manages its own context.
+#
+#   uv run vf-eval @ configs/smoke_edits.toml
+model = "deepseek/deepseek-v4.1-flash"
+num_rollouts = 1
+num_tasks = 3
+
+[env.taskset]
+id = "openthoughts-tblite"
+
+[env.agent.harness]
+id = "rlm-refine"
+version = "b90b1f8baff7dac87308dbd954707680179c4e5f"
+
+[env.agent.harness.policy]
+compaction = false
+context_edits = true
+summarize_at_tokens = 25000
+
+[env.agent.runtime]
+type = "prime"

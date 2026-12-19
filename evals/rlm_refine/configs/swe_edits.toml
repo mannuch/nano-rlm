@@ -1,0 +1,25 @@
+# SWE-bench Pro V2 HARD-51: the 5 tasks of swe.toml, 2 rollouts each, in edit mode at an
+# 80k-token limit.
+#
+#   uv run vf-eval @ configs/swe_edits.toml
+model = "deepseek/deepseek-v4.1-flash"
+num_rollouts = 2
+num_tasks = 5
+shuffle = true   # verifiers' fixed seed: the same 5 tasks in every run, none of them in swe_smoke
+
+[env.taskset]
+id = "swebench-pro"
+subset = "hard51"
+
+[env.agent.harness]
+id = "rlm-refine"
+version = "b90b1f8baff7dac87308dbd954707680179c4e5f"
+
+[env.agent.harness.policy]
+compaction = false
+context_edits = true
+summarize_at_tokens = 80000
+delegation_prompt = true
+
+[env.agent.runtime]
+type = "prime"
