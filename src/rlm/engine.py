@@ -1563,7 +1563,12 @@ class RLMEngine:
                     record["provenance"] = {"source": "agent", "kind": "context_note"}
                 index = self.session.log(record)
                 if position in plan.sources:
-                    rewritten[index] = plan.sources[position]
+                    source = plan.sources[position]
+                    rewritten[index] = source
+                    # A rewritten turn still came from its request, so a rollback
+                    # that drops it is traced back to that request.
+                    if source in self._request_ids:
+                        self._request_ids[index] = self._request_ids[source]
                 else:
                     notes.append(index)
             indices.append(index)

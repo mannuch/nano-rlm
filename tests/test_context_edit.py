@@ -358,6 +358,33 @@ async def test_rollback_at_the_limit_then_the_run_ends_without_an_edit(session):
     await engine.aclose()
 
 
+async def test_a_rolled_back_rewrite_traces_to_its_original_request(session):
+    rewrite = (
+        "ctx = await rlm.context.load()\n"
+        "ctx[1]['call'] = 'print(1)'\n"
+        "await rlm.context.save(ctx)\n"
+    )
+    client = _Client(
+        [
+            (_cell("print('X' * 3000)", "c1"), 100),
+            (_cell(rewrite, "c2"), 900),
+            (_cell("print('y')", "c3"), 100_000),
+            (DummyMessage(content="done"), 100),
+        ]
+    )
+    engine = RLMEngine(client=client, session=session, runtime_config=_config())  # type: ignore
+
+    await engine.run("go")
+
+    edges = engine.execution_snapshot()["semantic_edges"]["edges"]
+    rolled_back = {
+        e["source_request_id"] for e in edges if e["type"] == "context_rollback"
+    }
+    assert edges[0]["source_request_id"] in rolled_back
+    assert len(rolled_back) == 3
+    await engine.aclose()
+
+
 async def test_provider_overflow_rolls_back_and_retries(session):
     client = _Client(
         [
