@@ -470,6 +470,33 @@ the problem. After writing or editing a package, `rlm.harness.load_skills("<name
 "python", "import": "<name>", "callable": "run", "call_pattern": "await <name>(...)"}`:
 the entry describes how to use the tool; the package is the code."""
 
+CONTEXT_EDITS_PROMPT = """## Managing your context
+Your context is yours to manage: nothing compacts it for you. Each tool result ends with
+`[context: ~N/M tokens]`, your context's size and its limit. At the limit your newest
+turns are rolled back out of the context and you are told to free room; if you then free
+none, the session ends.
+
+Edit it from ipython. `ctx = await rlm.context.load()` returns the messages you can edit,
+oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, and where they
+apply `call` (the code of your tool call), `images`, `note` (a note you wrote), `runtime`
+(a runtime notice) and `locked` (the current request). Change the list, then
+`await rlm.context.save(ctx)`:
+- leave a record out to drop it; a tool call and its result are kept or dropped together;
+- change `text` or `call` to rewrite a tool result, your own text, your code or one of
+  your notes; set `images` to 0 to drop a result's images; user messages and runtime
+  notices can be dropped but not rewritten;
+- add `{"text": ...}` to insert a note;
+- keep the records in the order `load()` returned them.
+`save` raises ValueError with the reason when a record breaks a rule. The edit applies to
+your next model call; the latest `save` in a cell wins. Dropped text stays readable with
+`history()`; anything sub-agents or later sessions need belongs in a harness entry
+(`rlm.harness`), written before you drop it.
+
+Editing has a cost: your next call re-reads everything after the first message you change.
+Batch edits, change an early region only when little follows it or you are near the limit,
+and when you replace a region with a note, make the note specific and generous: it costs
+little next to the re-read."""
+
 HARNESS_SPAWN_HINT = (
     "(invoke a spec by turning it into a concise task prompt and spawning with "
     "`await rlm.agent.spawn(task, name=...)`; collect the answer with `await child.result()`)"
@@ -485,6 +512,7 @@ DEFAULT_PROMPTS: dict[str, str] = {
     "history": HISTORY_PROMPT,
     "harness_api": HARNESS_API_PROMPT,
     "checkpoint": CHECKPOINT_PROMPT,
+    "context_edits": CONTEXT_EDITS_PROMPT,
 }
 """Every prompt text a runtime contract may override, by name."""
 
@@ -567,6 +595,7 @@ def build_system_prompt(
     allow_git: bool,
     vision: bool = False,
     network_guidance: bool = True,
+    context_edits: bool = False,
     active_tools: list[BuiltinTool],
     shell_skills: list[str] | None = None,
     skill_docs: list["SkillDoc"] | None = None,
@@ -646,6 +675,8 @@ def build_system_prompt(
         )
         if vision:
             parts.append(VISION_PROMPT)
+        if context_edits:
+            parts.append(texts["context_edits"])
         if can_delegate:
             parts.append(
                 texts["delegation_reference"].replace(

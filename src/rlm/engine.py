@@ -340,6 +340,10 @@ class RLMEngine:
         self._final_turn = False
         self._limit_notice_index: int | None = None
         self._prompt_reply_text = ""
+        self._budget_marks: set[float] = set()
+        self._recent_outputs: list[int] = []
+        """Estimated tokens of the last three tool results, the newest included: the
+        near-limit warning keeps room for another of that size."""
 
         # Metrics
         self._metrics = RLMMetrics()
@@ -1256,8 +1260,9 @@ class RLMEngine:
                 if self._context_edits is not None and tool_name == "ipython"
                 else None
             )
+            reread = None
             if edit is not None:
-                self._apply_context_edit(
+                reread = self._apply_context_edit(
                     edit,
                     edit_only=not tool_result.content.strip()
                     and not tool_result.images,
@@ -1273,6 +1278,19 @@ class RLMEngine:
                     limit=self.summarize_at_tokens,
                     ledger_index=self.session.message_count,
                 )
+            context_tokens = None
+            if self.context_edits:
+                context_tokens = (
+                    edit.tokens_after
+                    if edit is not None and edit.tokens_after is not None
+                    else usage.total
+                ) + estimated_tokens(content)
+                # Appended to both, so an untruncated result stays one ledger record.
+                line = self._budget_line(
+                    context_tokens, estimated_tokens(content), edit, reread
+                )
+                result += line
+                content += line
             self.session.log_tool_result(
                 turn,
                 tool_name,
@@ -1291,12 +1309,7 @@ class RLMEngine:
             if tool_name == "wait":
                 self._deliver_supervisor_input(include_queue=True, notify=False)
                 messages = self.session.messages
-            if self.context_edits and self.summarize_at_tokens is not None:
-                context_tokens = (
-                    edit.tokens_after
-                    if edit is not None and edit.tokens_after is not None
-                    else usage.total
-                ) + estimated_tokens(content)
+            if context_tokens is not None and self.summarize_at_tokens is not None:
                 if context_tokens >= self.summarize_at_tokens and (
                     not self._roll_back_context(context_tokens)
                 ):
@@ -1562,9 +1575,12 @@ class RLMEngine:
             return set()
         return {self._current_prompt} & set(self.session.context_indices)
 
-    def _apply_context_edit(self, plan: EditPlan, *, edit_only: bool) -> None:
+    def _apply_context_edit(self, plan: EditPlan, *, edit_only: bool) -> int | None:
         """Make a validated edit the context, before the editing cell's result is
-        logged: the new window ends with the in-flight call, and the result joins it."""
+        logged: the new window ends with the in-flight call, and the result joins it.
+        Returns the estimated tokens the next call re-reads: everything from the first
+        message the edit changed on, when the size is known."""
+        before_indices = list(self.session.context_indices)
         in_flight_index = self.session.context_indices[-1]
         in_flight = self.session.messages[-1]
         indices: list[int] = []
@@ -1612,6 +1628,61 @@ class RLMEngine:
         )
         self._rollbacks_since_edit = 0
         self._final_turn = False
+        after_indices = [*indices, in_flight_index]
+        first = next(
+            (
+                position
+                for position, (old, new) in enumerate(
+                    zip(before_indices, after_indices)
+                )
+                if old != new
+            ),
+            min(len(before_indices), len(after_indices)),
+        )
+        if plan.tokens_after is None:
+            return None
+        total = context_size([*messages, in_flight]) or 1
+        return round(
+            plan.tokens_after * context_size([*messages, in_flight][first:]) / total
+        )
+
+    def _budget_line(
+        self,
+        tokens: int,
+        output_tokens: int,
+        edit: EditPlan | None,
+        reread: int | None,
+    ) -> str:
+        """The line edit mode appends to every tool result: the context's estimated
+        size against its limit, a reminder as it fills, and a receipt after an edit."""
+        limit = self.summarize_at_tokens
+        note = ""
+        self._recent_outputs = [*self._recent_outputs, output_tokens][-3:]
+        if limit:
+            fraction = tokens / limit
+            crossed = {mark for mark in (0.25, 0.5, 0.75) if fraction >= mark}
+            fresh = crossed - self._budget_marks
+            # A mark re-arms once the context drops back below it.
+            self._budget_marks = crossed
+            largest = max(self._recent_outputs, default=0)
+            if limit - tokens < max(0.1 * limit, 2 * largest):
+                note = "; close to the limit: free room with rlm.context now"
+            elif fresh:
+                note = f"; past {round(100 * max(fresh))}% of the limit"
+        size_text = f"~{tokens:,}/{limit:,} tokens" if limit else f"~{tokens:,} tokens"
+        line = f"\n\n[context: {size_text}{note}]"
+        if edit is not None and edit.tokens_before is not None:
+            line += (
+                f"\n[context edit applied: ~{edit.tokens_before:,} -> "
+                f"~{edit.tokens_after:,} tokens"
+                + (
+                    f"; your next call re-reads ~{reread:,}"
+                    if reread is not None
+                    else ""
+                )
+                + "]"
+            )
+        return line
 
     def _roll_back_context(self, tokens: int, *, ceiling: int | None = None) -> bool:
         """At the limit in edit mode, drop the newest model turns from the context and
@@ -2198,6 +2269,7 @@ class RLMEngine:
             allow_git=self.allow_git,
             vision=self.vision,
             network_guidance=self.network_guidance,
+            context_edits=self.context_edits,
             active_tools=active_tools,
             shell_skills=get_installed_skills(),
             skill_docs=[self._kernel_skill_doc(doc) for doc in skill_docs],

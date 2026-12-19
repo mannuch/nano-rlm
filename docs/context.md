@@ -20,6 +20,14 @@ The kernel keeps running through compaction, so variables, imports and in-memory
 
 With `policy.context_edits` (and `compaction: false`), the agent manages its own context instead of being compacted: it reads the context with `rlm.context.load()` and commits an edited copy with `rlm.context.save()` ([Python API](python-api.md#context)). This follows the Context Language Models design (Shao et al., 2026), in which the model edits a mirror of its own context; here the mirror is a list of records and the edit is ordinary Python in the kernel.
 
+**What the agent is told.** In edit mode the system prompt gets a "Managing your context" section (`context_edits` in `rlm.prompt.DEFAULT_PROMPTS`, overridable and tunable with [GEPA](prompt-optimization.md)): the `rlm.context` API, the rules a save must keep, and that an edit makes the next call re-read everything after the first message it changes. It says nothing about when or what to compact; that is left to the model. Every tool result then ends with a budget line, `[context: ~N/M tokens]`, the context's estimated size against its limit:
+
+- it adds `past 25% of the limit` (then 50%, 75%) the first time the context crosses each mark, and again after the context drops back below one;
+- it adds `close to the limit: free room with rlm.context now` on every result once the room left is under the larger of 10% of the limit and twice the largest of the last three tool results, so a large output does not jump straight past the limit;
+- after an accepted edit, a second line gives the size before and after and the tokens the next call re-reads.
+
+The line is part of the tool result, so the ledger records it too.
+
 **What an edit can do.** Drop any message except the current request, rewrite tool results, the agent's own text, the code of its tool calls and its earlier notes, and insert notes, which enter the context as `<runtime_event kind="context">` user-role messages. The order stays as it was, and user messages and runtime notices can be dropped but not rewritten. A save that splits a tool call from its results is repaired rather than refused, since providers need one result per call: a dropped result whose call stays becomes a stub naming its ledger index, a kept result whose call was dropped becomes a note holding its text, and anything placed between a call and its results moves after them. The system prompt is never part of the editable context. When a drop would leave two assistant messages next to each other, the engine puts a short note between them.
 
 **When it applies.** The supervisor validates a save during the cell and the engine applies the latest valid one when the cell ends, before logging the cell's own result: the new window ends with the call that made the edit, and its result joins it. A cancelled or failed prompt discards a pending edit and restores the earlier window, as for any rollback.
