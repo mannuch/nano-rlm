@@ -2,7 +2,7 @@
 # It measures rollout noise and how often the context reaches the threshold.
 #
 #   uv run vf-eval @ configs/pilot_12k.toml
-model = "deepseek/deepseek-v4.1-flash"
+model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 3
 num_tasks = 30
 shuffle = true

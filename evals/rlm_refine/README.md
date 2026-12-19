@@ -166,7 +166,11 @@ arms by verifiers' `num_total_tokens`. It counts each distinct input token once,
 leaves out the conversation's repeated, cached re-reads, which make up most of a rollout's
 bill.
 
-Every config uses `deepseek/deepseek-v4.1-flash`. Don't use
-`deepseek/deepseek-v4-flash` here. On Prime Inference it ignores `tool_choice="none"`,
-which nano-rlm's compaction calls rely on: in an earlier run, 184 of 610 of those calls
-came back as tool calls, and 9 of 100 rollouts stopped with `compaction_failed`.
+Every config uses `thinkingmachines/inkling-2-small-flex`. Runs before it used
+`deepseek/deepseek-v4.1-flash`, which Prime Inference has since retired, so don't compare
+results across the switch, and read the figures above as from that model.
+
+A task model must honor `tool_choice="none"`, which nano-rlm's compaction calls rely on.
+`deepseek/deepseek-v4-flash` on Prime Inference ignores it: in an earlier run, 184 of 610
+of those calls came back as tool calls, and 9 of 100 rollouts stopped with
+`compaction_failed`.

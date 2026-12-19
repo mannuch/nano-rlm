@@ -1,7 +1,7 @@
 # Three SWE-bench Pro V2 HARD-51 tasks, to check the harness on SWE-bench Pro.
 #
 #   uv run vf-eval @ configs/swe_smoke.toml
-model = "deepseek/deepseek-v4.1-flash"
+model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 1
 num_tasks = 3
 
