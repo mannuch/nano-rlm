@@ -325,7 +325,7 @@ async def test_an_accepted_edit_becomes_the_next_context(session, split):
     assert sent[5]["tool_calls"][0]["id"] == "c2"
     # The edit-only cell printed nothing: its result is the budget line and receipt.
     assert sent[6]["content"].startswith("\n\n[context: ~")
-    assert "/50,000 tokens]" in sent[6]["content"]
+    assert "/50,000 tokens; ~" in sent[6]["content"]
     assert "[context edit applied: ~910 -> ~" in sent[6]["content"]
     assert "Managing your context" in sent[0]["content"]
 
@@ -376,19 +376,19 @@ async def test_a_rejected_save_raises_in_the_cell_and_changes_nothing(session):
     await engine.aclose()
 
 
-def test_budget_line_reminds_as_the_context_fills():
+def test_budget_line_reminds_as_the_context_fills(session):
     config = _config(limit=1_000)
-    engine = RLMEngine(client=DummyClient([]), runtime_config=config)  # type: ignore
+    engine = RLMEngine(client=DummyClient([]), session=session, runtime_config=config)  # type: ignore
 
     def line(tokens: int, output: int = 10) -> str:
         return engine._budget_line(tokens, output, None, None)
 
-    assert line(100) == "\n\n[context: ~100/1,000 tokens]"
+    assert line(100) == "\n\n[context: ~100/1,000 tokens; ~0 fixed]"
     assert line(300).endswith("; past 25% of the limit]")
-    assert line(310) == "\n\n[context: ~310/1,000 tokens]"
+    assert line(310) == "\n\n[context: ~310/1,000 tokens; ~0 fixed]"
     assert line(600).endswith("; past 50% of the limit]")
     assert line(920).endswith("; close to the limit: free room with rlm.context now]")
-    assert line(100) == "\n\n[context: ~100/1,000 tokens]"
+    assert line(100) == "\n\n[context: ~100/1,000 tokens; ~0 fixed]"
     assert line(300).endswith("; past 25% of the limit]")
     # A large recent output widens the warning band.
     assert "close to the limit" in line(500, output=300)

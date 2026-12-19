@@ -472,21 +472,25 @@ the entry describes how to use the tool; the package is the code."""
 
 CONTEXT_EDITS_PROMPT = """## Managing your context
 Your context is yours to manage: nothing compacts it for you. Each tool result ends with
-`[context: ~N/M tokens]`, your context's size and its limit. At the limit your newest
-turns are rolled back out of the context and you are told to free room; if you then free
-none, the session ends.
+`[context: ~N/M tokens; ~F fixed]`: your context's size, its limit, and the part no edit
+can remove (this system prompt and the current request), so you have about M - F tokens
+to work in. At the limit your newest turns are rolled back out of the context and you are
+told to free room, with your largest messages listed; if you then free none, the session
+ends.
 
 Edit it from ipython. `ctx = await rlm.context.load()` returns the messages you can edit,
 oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, and where they
 apply `call` (the code of your tool call), `images`, `note` (a note you wrote), `runtime`
-(a runtime notice) and `locked` (the current request). Change the list, then
-`await rlm.context.save(ctx)`:
+(a runtime notice) and `locked` (the current request, which stays as written). Change the
+list, then `await rlm.context.save(ctx)`, in the same cell:
 - leave a record out to drop it; a tool call and its result are kept or dropped together;
 - change `text` or `call` to rewrite a tool result, your own text, your code or one of
   your notes; set `images` to 0 to drop a result's images; user messages and runtime
   notices can be dropped but not rewritten;
 - add `{"text": ...}` to insert a note;
 - keep the records in the order `load()` returned them.
+Pick what to change in code (by role, size or index) and print only what you need, never
+the whole context: printed output is added to the context you are trying to shrink.
 `save` raises ValueError with the reason when a record breaks a rule. The edit applies to
 your next model call; the latest `save` in a cell wins. Dropped text stays readable with
 `history()`; anything sub-agents or later sessions need belongs in a harness entry

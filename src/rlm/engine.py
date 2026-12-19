@@ -53,8 +53,8 @@ from rlm.context_edit import (
     limit_notice,
     plan_rollback,
     rollback_target,
+    size as context_size,
 )
-from rlm.context_edit import size as context_size
 from rlm.harness import (
     EPISODE_CONTENT_CHARS,
     EPISODE_PROMPTS,
@@ -1654,8 +1654,15 @@ class RLMEngine:
         reread: int | None,
     ) -> str:
         """The line edit mode appends to every tool result: the context's estimated
-        size against its limit, a reminder as it fills, and a receipt after an edit."""
+        size against its limit and how much of it no edit can remove, a reminder as
+        it fills, and a receipt after an edit."""
         limit = self.summarize_at_tokens
+        fixed = fixed_tokens(
+            self.session.context_indices,
+            self.session.messages,
+            tokens=max(tokens - output_tokens, 0),
+            locked=self._locked_indices(),
+        )
         note = ""
         self._recent_outputs = [*self._recent_outputs, output_tokens][-3:]
         if limit:
@@ -1670,7 +1677,7 @@ class RLMEngine:
             elif fresh:
                 note = f"; past {round(100 * max(fresh))}% of the limit"
         size_text = f"~{tokens:,}/{limit:,} tokens" if limit else f"~{tokens:,} tokens"
-        line = f"\n\n[context: {size_text}{note}]"
+        line = f"\n\n[context: {size_text}; ~{fixed:,} fixed{note}]"
         if edit is not None and edit.tokens_before is not None:
             line += (
                 f"\n[context edit applied: ~{edit.tokens_before:,} -> "

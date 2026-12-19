@@ -73,7 +73,7 @@ REQUIRED_TOKENS: dict[str, tuple[str, ...]] = {
     "context_edits": (
         "rlm.context.load()",
         "rlm.context.save(",
-        "[context: ~N/M tokens]",
+        "[context: ~N/M tokens; ~F fixed]",
         "history()",
     ),
     "checkpoint": ("Do not call tools",),
