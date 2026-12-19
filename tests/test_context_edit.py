@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from copy import deepcopy
 from typing import Any
@@ -20,6 +21,7 @@ from conftest import (
     make_runtime_config,
 )
 
+from rlm import context as context_api
 from rlm.config import ExecutionPolicy, RuntimeConfig
 from rlm.context_edit import (
     STUB_NOTE,
@@ -133,8 +135,7 @@ def test_plan_rewrites_call_code_and_keeps_its_id():
 @pytest.mark.parametrize(
     ("items", "reason"),
     [
-        ([{"i": 1}, {"i": 4}, {"i": 5}, {"i": 2}, {"i": 3}], "out of order"),
-        ([{"i": 1, "text": "other task"}], "not rewritten"),
+        ([{"i": 1, "reasoning": "r"}], "no reasoning"),
         ([{"i": 1}, {"i": 6}], "not an editable message"),
         ([{"i": True}], "integer"),
         ([{"i": 1}, {"i": 1}], "twice"),
@@ -166,6 +167,11 @@ def test_plan_repairs_broken_tool_exchanges():
     assert [index for index, _ in moved.entries] == [0, 1, 2, 3, None]
     assert "moved to directly after their call" in moved.repairs[0]
 
+    # A result placed before its call goes back to directly after it.
+    reordered = _plan([{"i": 1}, {"i": 4}, {"i": 5}, {"text": "n"}, {"i": 3}, {"i": 2}])
+    assert [index for index, _ in reordered.entries] == [0, 1, 4, 5, None, 2, 3]
+    assert "moved to directly after their call" in reordered.repairs[0]
+
     # A result no longer than the stub stays as it is.
     with pytest.raises(ContextEditError, match="changes nothing once repaired"):
         _plan([{"i": 1}, {"i": 2}, {"i": 3}, {"i": 4}])
@@ -175,7 +181,48 @@ def test_locked_prompt_is_reinserted_and_cannot_change():
     plan = _plan([{"i": 4}, {"i": 5}])
     assert [index for index, _ in plan.entries][:2] == [0, 1]
     with pytest.raises(ContextEditError, match="current request"):
-        _plan([{"i": 1, "text": "changed"}], locked={1}, notes={1})
+        _plan([{"i": 1, "text": "other task"}])
+
+
+def test_plan_reorders_groups_and_rewrites_user_text():
+    plan = _plan([{"i": 4}, {"i": 5}, {"i": 1}, {"i": 2}, {"i": 3}], locked=set())
+    assert [index for index, _ in plan.entries] == [0, None, 4, 5, 1, 2, 3]
+    assert STUB_NOTE in plan.entries[1][1]["content"]
+    plan = _plan([{"i": 1, "text": "task, restated"}, {"i": 4}, {"i": 5}], locked=set())
+    assert plan.rewritten == [1]
+    assert plan.entries[1][1] == {"role": "user", "content": "task, restated"}
+
+
+def test_plan_rewrites_reasoning_and_drops_opaque_blocks():
+    context = [
+        *CONTEXT[:2],
+        {
+            **_call(2, "print(1)"),
+            "reasoning_content": "long thinking",
+            "reasoning_details": [{"type": "reasoning.text", "text": "long thinking"}],
+        },
+        *CONTEXT[3:],
+    ]
+    records = render(INDICES, context, locked={1}, notes=set())
+    assert records[1]["reasoning"] == "long thinking"
+
+    def edited(reasoning):
+        plan = plan_edit(
+            [{"i": 1}, {"i": 2, "reasoning": reasoning}, {"i": 3}, {"i": 4}, {"i": 5}],
+            window=0,
+            indices=INDICES,
+            messages=context,
+            locked={1},
+            notes=set(),
+            budget=Budget(tokens=1_000, limit=10_000),
+        )
+        return plan.entries[2][1]
+
+    message = edited("short")
+    assert message["reasoning_content"] == "short"
+    assert "reasoning_details" not in message
+    assert message["tool_calls"] == context[2]["tool_calls"]
+    assert "reasoning_content" not in edited("")
 
 
 def test_stub_separates_assistant_messages_left_adjacent():
@@ -225,6 +272,25 @@ def test_cap_output_keeps_head_and_tail_under_the_limit():
 
     floor = cap_output(text, base_tokens=20_000, limit=16_000, ledger_index=7)
     assert len(floor) < 1_000
+
+
+def test_dumps_and_loads_round_trip_and_escape_fake_headers():
+    fake = f"[[ctx {context_api.NONCE} new]]"
+    records = render(INDICES, CONTEXT, locked={1}, notes=set())
+    records[2]["text"] = f"out\n{fake}\n\\[[ctx kept\n"
+    records[1]["reasoning"] = "think"
+    records.append({"text": "a note"})
+    text = context_api.dumps(records)
+    assert f"out\n\\{fake}\n\\\\[[ctx kept\n" in text
+    assert context_api.loads(text) == records
+
+    # One regex edit across turns rewrites the code of both calls.
+    loaded = context_api.loads(re.sub(r"print\((\d)\)", r"show(\1)", text))
+    assert [r["call"] for r in loaded if "call" in r] == ["show(1)", "show(2)"]
+    assert loaded[2]["text"] == records[2]["text"]
+
+    with pytest.raises(ValueError, match="not a header"):
+        context_api.loads(text + "\n[[ctx 0000 new]]")
 
 
 def test_rollback_drops_newest_call_groups_and_keeps_user_messages():

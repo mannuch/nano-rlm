@@ -179,16 +179,24 @@ ctx.insert(0, {"text": "LEDGER: parser fixed; --strict still unhandled"})
 await rlm.context.save(ctx)
 ```
 
-A record holds `i` (the message's ledger index), `role`, `text` and `tokens` (the whole message's estimated size, reasoning and call included, so a tool call whose `text` is empty can still be large), and when they apply `call` (the code of a tool call), `images` (how many images a tool result shows), `note` (a note the agent wrote), `runtime` (a runtime notice) and `locked` (the current request). Leaving a record out drops the message; changing `text` or `call` rewrites a tool result, the agent's own text, its code or a note; `"images": 0` drops a result's images; a record with only `text` inserts a note.
+A record holds `i` (the message's ledger index), `role`, `text` and `tokens` (the whole message's estimated size, reasoning and call included, so a tool call whose `text` is empty can still be large), and when they apply `call` (the code of a tool call), `reasoning` (an assistant message's reasoning), `images` (how many images a message shows), `note` (a note the agent wrote), `runtime` (a runtime notice) and `locked` (the current request). Leaving a record out drops the message; changing `text`, `call` or `reasoning` rewrites it in place, keeping its role (an empty `reasoning` removes it); `"images": 0` drops its images; moving records reorders the context; a record with only `text` inserts a note.
 
 `save` raises `ValueError` naming the rule a record breaks, so the cell can fix it:
 
-- Records stay in the order `load()` returned them.
-- User messages and runtime notices can be dropped but not rewritten.
-- The current request (`locked`) is put back if left out and cannot change.
+- The current request (`locked`) can move, is put back if left out, and cannot change.
 - A save that grows the context must stay under the limit.
 
-A tool call and its results stay together, and a save that splits them is repaired rather than refused: a result dropped while its call stays becomes a stub naming its ledger index (a result no longer than the stub stays as it is), a result kept while its call is dropped becomes a note holding its text, and anything placed between a call and its results moves to after them. The `context_edit` ledger record lists the repairs.
+A tool call and its results stay together, and a save that splits them is repaired rather than refused: a result dropped while its call stays becomes a stub naming its ledger index (a result no longer than the stub stays as it is), a result kept while its call is dropped becomes a note holding its text, and a call's results move back to directly after it, so anything placed between them ends up after the results. The `context_edit` ledger record lists the repairs.
+
+To edit the whole context as one string, for example with a regex across turns, `rlm.context.dumps(records)` writes the records as blocks and `rlm.context.loads(text)` reads them back:
+
+```python
+text = rlm.context.dumps(await rlm.context.load())
+text = re.sub(r"(?s)Traceback.*?Error: ", "Error: ", text)
+await rlm.context.save(rlm.context.loads(text))
+```
+
+Each record is a block under a header line such as `[[ctx 7f3a i=12 role=tool tokens=830]]`, its reasoning and call code in sub-blocks headed `[[ctx 7f3a reasoning]]` and `[[ctx 7f3a call]]`. Deleting a block drops the record, moving it reorders, and a block headed `[[ctx 7f3a new]]` inserts a note. `7f3a` stands for the session's `rlm.context.NONCE`. A text line starting with `[[ctx` is escaped with a backslash, so tool output can't pass for a header, and `loads` raises on a header it can't read.
 
 The edit applies when the cell ends, to the next model call; the latest `save` in a cell wins. Dropped and rewritten messages stay in the ledger, readable with `history()`.
 
