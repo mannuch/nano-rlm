@@ -20,7 +20,6 @@ from typing import Any
 
 from rlm.config import (
     ExecutionPolicy,
-    HarnessConfig,
     InvocationContext,
     ProviderConfig,
     RuntimeConfig,
@@ -137,7 +136,6 @@ def _config(candidate: dict[str, str], settings: RolloutSettings) -> RuntimeConf
             compaction_tail_tokens=settings.compaction_tail_tokens,
             compaction_fanout=settings.compaction_fanout,
         ),
-        harness=HarnessConfig(auto_refine=False),
         prompt_overrides=candidate,
     )
 

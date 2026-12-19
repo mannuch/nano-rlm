@@ -1,5 +1,5 @@
-"""nano-rlm over ACP, installed from a git commit, with its harness config passed
-through so auto-refinement and the TypeSafe judge can be turned on."""
+"""nano-rlm over ACP, installed from a git commit, with its policy and continual-harness
+config passed through unchanged."""
 
 import hashlib
 import shlex
@@ -12,9 +12,7 @@ from verifiers.v1.harnesses.utils.install import ensure_installed
 # nano-rlm's ACP contract (src/rlm/acp.py).
 RUNTIME_METADATA_KEY = "ai.prime.rlm/runtime-v1"
 SESSION_METADATA_KEY = "ai.prime.rlm/session-v1"
-REFINEMENTS_METADATA_KEY = "ai.prime.rlm/refinements-v1"
 
-TYPESAFE_API_KEY = "TYPESAFE_API_KEY"
 STATE_DIR = "/tmp/rlm-refine-state"
 
 # nano-rlm stop reasons that truncate the rollout, as verifiers stop conditions.
@@ -41,8 +39,7 @@ class RlmRefineHarnessConfig(vf.HarnessConfig):
     policy: dict[str, Any] = Field(default_factory=dict)
     """nano-rlm's `ExecutionPolicy`, sent as runtime-v1 `policy`."""
     harness: dict[str, Any] | None = None
-    """nano-rlm's `HarnessConfig`, sent as runtime-v1 `harness`. A `refine_judge` gets
-    its `api_key` from the forwarded `TYPESAFE_API_KEY`."""
+    """nano-rlm's `HarnessConfig`, sent as runtime-v1 `harness`."""
     append_to_system_prompt: str | None = None
 
 
@@ -54,11 +51,6 @@ class RlmRefineHarness(vf.ACPHarness[RlmRefineHarnessConfig]):
         if not self.config.version:
             raise ValueError(
                 "set the harness version to the nano-rlm commit to install"
-            )
-        if self._judged() and not self.config.resolved_env.get(TYPESAFE_API_KEY):
-            raise ValueError(
-                f"harness.refine_judge needs {TYPESAFE_API_KEY}: set it and add it to "
-                "forward_env"
             )
         directory = self._install_dir()
         checkout = f"{directory}/checkout"
@@ -101,13 +93,6 @@ class RlmRefineHarness(vf.ACPHarness[RlmRefineHarnessConfig]):
             for text in (system_prompt, self.config.append_to_system_prompt)
             if text
         ]
-        harness = self.config.harness
-        if harness and harness.get("refine_judge"):
-            judge = {
-                **harness["refine_judge"],
-                "api_key": self.config.resolved_env[TYPESAFE_API_KEY],
-            }
-            harness = {**harness, "refine_judge": judge}
         payload = {
             "session_id": trace.id,
             "model": ctx.model,
@@ -118,7 +103,7 @@ class RlmRefineHarness(vf.ACPHarness[RlmRefineHarnessConfig]):
             "skills": [],
             "kernel_env": runtime.env,
             "search_api_key": None,
-            "harness": harness,
+            "harness": self.config.harness,
         }
         return vf.ACPConfig(
             env={**self.config.resolved_env, "RLM_HOME": f"{self._state(trace)}/home"},
@@ -135,8 +120,6 @@ class RlmRefineHarness(vf.ACPHarness[RlmRefineHarnessConfig]):
     ) -> None:
         if SESSION_METADATA_KEY in response_metadata:
             self._record_snapshot(trace, response_metadata)
-        if REFINEMENTS_METADATA_KEY in response_metadata:
-            trace.info["rlm_refinements"] = response_metadata[REFINEMENTS_METADATA_KEY]
 
     async def cleanup(self, trace: vf.Trace, runtime: vf.Runtime) -> None:
         await runtime.run(["rm", "-rf", self._state(trace)], {})
@@ -148,9 +131,6 @@ class RlmRefineHarness(vf.ACPHarness[RlmRefineHarnessConfig]):
         trace.record_metrics(snapshot.metrics)
         if condition := TRUNCATION_STOPS.get(snapshot.last_stop_reason or ""):
             trace.stop(condition)
-
-    def _judged(self) -> bool:
-        return bool(self.config.harness and self.config.harness.get("refine_judge"))
 
     def _install_dir(self) -> str:
         key = f"{self.config.repo}@{self.config.version}".encode()

@@ -12,8 +12,13 @@ import time
 import uuid
 from dataclasses import asdict
 
-from rlm.harness import HarnessEntry, HarnessStore, RefinementEvent
-from rlm.refinement import AppliedEdit, RefinementResult
+from rlm.harness import (
+    AppliedEdit,
+    HarnessEntry,
+    HarnessStore,
+    RefinementEvent,
+    RefinementResult,
+)
 
 _DURATION = re.compile(r"^(\d+)([smhdw])$")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86_400, "w": 604_800}
@@ -65,7 +70,7 @@ def prune_episodes(
     store: HarnessStore, entries: list[HarnessEntry]
 ) -> RefinementResult:
     """Delete ``entries`` from ``store`` under its lock and record the prune both as a
-    refinement event in the state file and as a full result (with each entry's
+    change-log event in the state file and as a full result (with each entry's
     snapshot) in ``refinements.jsonl``, so it is inspectable and reversible by hand."""
     result = RefinementResult(
         id=uuid.uuid4().hex,

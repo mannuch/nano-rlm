@@ -1,7 +1,7 @@
 """The kernel's continual harness, served by the supervisor.
 
 ``RemoteHarnessView`` gives the kernel the ``HarnessView`` API over the broker, like
-``rlm.agent`` and ``rlm.refine``, and the supervisor answers each call with
+``rlm.agent``, and the supervisor answers each call with
 :func:`dispatch` against the calling agent's own view, so the kernel never names a store
 path. In split execution the stores also stay on the engine's machine, away from the
 workspace worker.
@@ -18,6 +18,7 @@ from rlm.config import HarnessConfig
 from rlm.harness import (
     HarnessEntry,
     HarnessView,
+    HarnessWrite,
     RefinementEvent,
     build_view,
     local_dir,
@@ -59,13 +60,23 @@ _STORE_ATTRIBUTES = frozenset({"local", "global_", "ancestors", "layers"})
 
 
 def agent_view(
-    session_dir: str | Path, config: HarnessConfig, ancestors: tuple[str, ...]
+    session_dir: str | Path,
+    config: HarnessConfig,
+    ancestors: tuple[str, ...],
+    *,
+    importable: frozenset[str] | None = None,
+    on_write: HarnessWrite | None = None,
 ) -> HarnessView | None:
-    """The view an agent's engine builds for itself, or None when the harness is off."""
+    """The view an agent's engine builds for itself, or None when the harness is off.
+    ``importable`` and ``on_write`` are passed to the view (see ``HarnessView``)."""
     if not config.enabled:
         return None
     return build_view(
-        local_dir(session_dir), global_dir=config.global_dir, ancestor_dirs=ancestors
+        local_dir(session_dir),
+        global_dir=config.global_dir,
+        ancestor_dirs=ancestors,
+        importable=importable,
+        on_write=on_write,
     )
 
 

@@ -190,7 +190,7 @@ def test_render_harness_caps_and_ranks(tmp_path):
     assert "ranked by relevance" in block
     assert "await rlm.agent.spawn(task, name=...)" in block
     assert "- [local:reviewer] Reviewer" in block
-    assert "recent refinements: 1" in block
+    assert "recent change notes: 1" in block
     assert "kernel: repeated failure: create memory:note_6" in block
 
     leaf = render_harness(view, can_delegate=False, has_ipython=False)
@@ -251,7 +251,9 @@ def _split(config: RuntimeConfig) -> RuntimeConfig:
 async def test_engine_renders_harness_and_kernel_writes_to_it(session, tmp_path, split):
     """The kernel's rlm.harness view targets the session's store through the broker,
     with the view's errors and without its path, and the system prompt carries the
-    harness block with what was already recorded."""
+    harness block with what was already recorded. Each write is audited in the store's
+    change records and counted in the session metrics; a skill must name a module the
+    kernel can import."""
     global_dir = tmp_path / "global"
     HarnessStore(global_dir, scope="global").create(
         "prompt", "Global policy", "verify before claiming success"
@@ -268,6 +270,11 @@ async def test_engine_renders_harness_and_kernel_writes_to_it(session, tmp_path,
         "    print(h.local.dir)\n"
         "except AttributeError as error:\n"
         "    print(error)\n"
+        "try:\n"
+        "    h.create_skill('Bogus', 'x', reference={'type': 'python',\n"
+        "        'import': 'no_such_module', 'callable': 'run'}, arguments={})\n"
+        "except ValueError as error:\n"
+        "    print('SkillError:', error)\n"
     )
     client = DummyClient(
         [
@@ -286,6 +293,7 @@ async def test_engine_renders_harness_and_kernel_writes_to_it(session, tmp_path,
     assert "verify before claiming success" in output
     assert "ValueError:" in output
     assert "keeps out of the kernel" in output
+    assert "SkillError: skill references unknown module 'no_such_module'" in output
     assert str(local_dir(session.dir).resolve()) not in output
     system_prompt = client.calls[0]["messages"][0]["content"]
     assert HARNESS_INTRO in system_prompt
@@ -297,7 +305,18 @@ async def test_engine_renders_harness_and_kernel_writes_to_it(session, tmp_path,
         stored["entries"]["memory"]["kernel_lesson"]["content"]
         == "written from the kernel"
     )
-    assert engine.execution_snapshot()["limits"]["harness_global"] is True
+    (audit,) = HarnessStore(local_dir(session.dir)).results()
+    assert (audit["trigger"], audit["summary"]) == (
+        "agent",
+        "create memory:kernel_lesson",
+    )
+    (edit,) = audit["applied_edits"]
+    assert edit["before"] is None
+    assert edit["after"]["content"] == "written from the kernel"
+    snapshot = engine.execution_snapshot()
+    assert snapshot["limits"]["harness_global"] is True
+    assert snapshot["metrics"]["num_harness_writes"] == 1
+    assert snapshot["metrics"]["num_harness_writes_global"] == 0
 
 
 async def test_disabled_harness_leaves_prompt_and_kernel_untouched(session):

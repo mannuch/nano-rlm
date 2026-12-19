@@ -23,7 +23,9 @@ import os
 import re
 import unicodedata
 import uuid
+from collections.abc import Callable
 from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Literal
@@ -284,7 +286,8 @@ class HarnessEntry(BaseModel):
 
 
 class RefinementEvent(BaseModel):
-    """Compact record of one refinement pass, kept with the state it changed."""
+    """Compact record of one batch of harness changes, kept with the state it
+    changed: an agent's ``record_refinement`` note or an operator prune."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -294,6 +297,46 @@ class RefinementEvent(BaseModel):
     evidence: str = ""
     outcome: str = ""
     created_at: str = Field(default_factory=_now)
+
+
+@dataclass
+class AppliedEdit:
+    action: str
+    kind: str
+    id: str
+    applied: bool
+    error: str | None = None
+    title: str | None = None
+    content: str | None = None
+    reason: str | None = None
+    before: dict[str, Any] | None = None
+    after: dict[str, Any] | None = None
+
+
+@dataclass
+class RefinementResult:
+    """One line of ``refinements.jsonl``: a store change with each entry's before and
+    after snapshot, enough to explain it or undo it by hand."""
+
+    id: str
+    trigger: str
+    scope: HarnessScope
+    summary: str
+    rationale: str
+    expected_outcome: str
+    applied_edits: builtins.list[AppliedEdit]
+    created_at: str = field(default_factory=_now)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+AGENT_TRIGGER = "agent"
+"""``trigger`` of the ``refinements.jsonl`` record an agent's kernel write appends."""
+
+HarnessWrite = Callable[[HarnessScope, HarnessKind, str], None]
+"""Called after a view write succeeds, with the store's scope, the kind and the action
+(``create``, ``update`` or ``delete``)."""
 
 
 def validate_skill_reference(reference: dict[str, Any] | None) -> dict[str, Any]:
@@ -415,13 +458,13 @@ class HarnessStore:
             self.save()
 
     def append_result(self, record: dict[str, Any]) -> None:
-        """Append one full refinement result to this store's ``refinements.jsonl``."""
+        """Append one change record to this store's ``refinements.jsonl``."""
         self.dir.mkdir(parents=True, exist_ok=True)
         with open(self.dir / RESULTS_FILE_NAME, "a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     def results(self) -> builtins.list[dict[str, Any]]:
-        """Every refinement result recorded for this store, oldest first."""
+        """Every change record in this store's ``refinements.jsonl``, oldest first."""
         path = self.dir / RESULTS_FILE_NAME
         if not path.exists():
             return []
@@ -682,7 +725,11 @@ class HarnessView:
 
     Reads merge ``local`` (own session), ``ancestors`` (nearest first, read-only) and
     ``global_``. Writes go to ``local`` unless ``global_=True``; a write aimed at an
-    ancestor layer raises ``PermissionError``.
+    ancestor layer raises ``PermissionError``. Each entry write appends a record with
+    the entry's before and after snapshot to the target store's ``refinements.jsonl``.
+
+    ``importable`` (when given) names the modules a skill entry may reference: those
+    the agent's kernel can import. ``on_write`` is called after each entry write.
     """
 
     def __init__(
@@ -691,10 +738,14 @@ class HarnessView:
         *,
         global_: HarnessStore | None = None,
         ancestors: builtins.list[HarnessStore] | None = None,
+        importable: frozenset[str] | None = None,
+        on_write: HarnessWrite | None = None,
     ):
         self.local = local
         self.global_ = global_
         self.ancestors = builtins.list(ancestors or [])
+        self.importable = importable
+        self.on_write = on_write
 
     def layers(self) -> builtins.list[tuple[EntryLayer, HarnessStore]]:
         """The visible stores as ``(layer, store)`` pairs: local, then ancestors
@@ -771,7 +822,7 @@ class HarnessView:
         return [entry for _, entry in ranked[:limit]]
 
     def refinements(self) -> builtins.list[RefinementEvent]:
-        """Refinement events recorded in the local and global stores, oldest first."""
+        """Change notes recorded in the local and global stores, oldest first."""
         events = self.local.list_refinements()
         if self.global_ is not None:
             events.extend(self.global_.list_refinements())
@@ -792,7 +843,7 @@ class HarnessView:
         self, *, max_entries_per_kind: int = 20, max_content_chars: int = 120
     ) -> str:
         """Human-readable summary of every visible layer: store paths, per-kind entry
-        lines with their ``[layer:id]`` handles, and recent refinements. Start here."""
+        lines with their ``[layer:id]`` handles, and recent change notes. Start here."""
         lines = [f"Harness state: local={self.local.path}"]
         if self.ancestors:
             lines.append(
@@ -809,7 +860,7 @@ class HarnessView:
             if len(records) > max_entries_per_kind:
                 lines.append(f"  - +{len(records) - max_entries_per_kind} more")
         events = self.refinements()
-        lines.append(f"refinements: {len(events)}")
+        lines.append(f"change notes: {len(events)}")
         for event in events[-5:]:
             lines.append(
                 f"  - [{event.id}] {event.trigger}: {', '.join(event.changes)}"
@@ -864,7 +915,9 @@ class HarnessView:
             RuntimeError: ``global_`` without a global store configured.
         """
         store, bare = self._target(kind, global_, id)
-        return store.create(
+        if kind == "skill":
+            self._check_importable(reference)
+        entry = store.create(
             kind,
             title,
             content,
@@ -875,6 +928,8 @@ class HarnessView:
             metadata=metadata,
             source=source,
         )
+        self._wrote(store, "create", kind, entry.id, None, entry)
+        return entry
 
     def update(
         self,
@@ -896,7 +951,10 @@ class HarnessView:
         ``PermissionError``."""
         store, bare = self._target(kind, global_, id)
         assert bare is not None
-        return store.update(
+        if kind == "skill" and reference is not None:
+            self._check_importable(reference)
+        before = store.get(kind, bare)
+        entry = store.update(
             kind,
             bare,
             title,
@@ -907,13 +965,63 @@ class HarnessView:
             metadata=metadata,
             source=source,
         )
+        self._wrote(store, "update", kind, bare, before, entry)
+        return entry
 
     def delete(self, kind: HarnessKind, id: str, *, global_: bool = False) -> bool:
         """Remove an entry; True if it existed. Same id and permission rules as
         ``update``."""
         store, bare = self._target(kind, global_, id)
         assert bare is not None
-        return store.delete(kind, bare)
+        before = store.get(kind, bare)
+        deleted = store.delete(kind, bare)
+        if deleted:
+            self._wrote(store, "delete", kind, bare, before, None)
+        return deleted
+
+    def _check_importable(self, reference: dict[str, Any] | None) -> None:
+        """A skill entry must point at a module this agent's kernel can import."""
+        if self.importable is None:
+            return
+        module = validate_skill_reference(reference)["import"]
+        if module.split(".")[0] not in self.importable:
+            raise ValueError(
+                f"skill references unknown module {module!r}; importable modules: "
+                + ", ".join(sorted(self.importable))
+            )
+
+    def _wrote(
+        self,
+        store: HarnessStore,
+        action: str,
+        kind: HarnessKind,
+        id: str,
+        before: HarnessEntry | None,
+        after: HarnessEntry | None,
+    ) -> None:
+        """Record one entry write in the store's ``refinements.jsonl`` and report it."""
+        edit = AppliedEdit(
+            action=action,
+            kind=kind,
+            id=id,
+            applied=True,
+            title=after.title if after is not None else None,
+            content=after.content if after is not None else None,
+            before=before.model_dump() if before is not None else None,
+            after=after.model_dump() if after is not None else None,
+        )
+        result = RefinementResult(
+            id=uuid.uuid4().hex,
+            trigger=AGENT_TRIGGER,
+            scope=store.scope,
+            summary=f"{action} {kind}:{id}",
+            rationale="",
+            expected_outcome="",
+            applied_edits=[edit],
+        )
+        store.append_result(result.to_dict())
+        if self.on_write is not None:
+            self.on_write(store.scope, kind, action)
 
     def record_refinement(
         self,
@@ -926,8 +1034,8 @@ class HarnessView:
         global_: bool = False,
     ) -> RefinementEvent:
         """Record that a set of edits was made together and why, so ``overview()`` and
-        later reviews can see the history. The runtime records its own passes; call
-        this after a batch of manual ``create_*``/``update_*`` edits."""
+        later sessions can see the history. Call this after a batch of
+        ``create_*``/``update_*`` edits."""
         store, _ = self._target(None, global_)
         return store.record_refinement(
             trigger, changes, evidence=evidence, outcome=outcome, id=id
@@ -1042,11 +1150,15 @@ def build_view(
     *,
     global_dir: str | Path | None = None,
     ancestor_dirs: builtins.list[str | Path] | tuple[str | Path, ...] = (),
+    importable: frozenset[str] | None = None,
+    on_write: HarnessWrite | None = None,
 ) -> HarnessView:
     return HarnessView(
         HarnessStore(local, scope="local"),
         global_=HarnessStore(global_dir, scope="global") if global_dir else None,
         ancestors=[HarnessStore(d, scope="local") for d in ancestor_dirs],
+        importable=importable,
+        on_write=on_write,
     )
 
 
@@ -1104,7 +1216,9 @@ __all__ = [
     "HarnessScope",
     "HarnessStore",
     "HarnessView",
+    "AppliedEdit",
     "RefinementEvent",
+    "RefinementResult",
     "build_view",
     "format_entry",
     "harness",

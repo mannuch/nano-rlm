@@ -73,7 +73,6 @@ REQUIRED_TOKENS: dict[str, tuple[str, ...]] = {
         "h.create_subagent(",
         "help(h)",
         "global_=True",
-        "rlm.refine.run(",
     ),
     "checkpoint": ("Do not call tools",),
     "rollup": ("Do not call tools",),
@@ -134,7 +133,6 @@ ROLES: dict[str, str] = {
         "the sentence(s) that open the compaction message the agent sees after its context "
         "was compacted, before the block summaries"
     ),
-    "refine": "the planning prompt for a harness refinement",
 }
 
 
