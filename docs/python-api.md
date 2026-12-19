@@ -10,6 +10,7 @@ Inside the kernel, the `rlm` package is how an agent reaches beyond its own cell
 | [`rlm.services`](#services) | Processes that must keep running after the agent finishes |
 | [`rlm.watch`](#watches) | Notifications about an agent's steps, a job's output or changes under a path |
 | [`rlm.history`](#history) | Reading this agent's or a child's conversation |
+| [`rlm.context`](#context) | Editing the context the agent will see next, in edit mode |
 | `rlm.harness` | The continual harness's entries, which the agent writes itself ([Continual harness](continual-harness.md)) |
 | [`rlm.hints`](#hints) | Muting the supervisor's one-line usage hints |
 | `rlm.tools` | Searching and loading MCP tools ([Tools](tools.md#mcp-tools)) |
@@ -163,6 +164,32 @@ child = await researcher.history()        # a child's, even while it runs
 ```
 
 Each call returns a complete snapshot as of the read; call again to see new activity. `hist.events` holds the lifecycle records too, such as each child's spawn prompt and rollback markers. `history(session_dir=...)` reads any session directory, also outside a session; in split execution, a past [episode](continual-harness.md#episodes) the workspace doesn't have comes from the supervisor. [Context and history](context.md#the-ledger) describes the records.
+
+## Context
+
+In [edit mode](context.md#edit-mode) (`policy.context_edits`), the agent manages its own context. `await rlm.context.load()` returns the messages it can edit, oldest first, as records; `await rlm.context.save(records)` makes an edited list its next context:
+
+```python
+ctx = await rlm.context.load()
+for r in ctx:
+    if r["role"] == "tool" and len(r["text"]) > 4000:
+        r["text"] = "pytest: 3 failures in tests/test_edges.py (lines 41, 88, 130)"
+ctx = [r for r in ctx if r["i"] not in dead_ends]
+ctx.insert(0, {"text": "LEDGER: parser fixed; --strict still unhandled"})
+await rlm.context.save(ctx)
+```
+
+A record holds `i` (the message's ledger index), `role` and `text`, and when they apply `call` (the code of a tool call), `images` (how many images a tool result shows), `note` (a note the agent wrote), `runtime` (a runtime notice) and `locked` (the current request). Leaving a record out drops the message; changing `text` or `call` rewrites a tool result, the agent's own text, its code or a note; `"images": 0` drops a result's images; a record with only `text` inserts a note.
+
+`save` raises `ValueError` naming the rule a record breaks, so the cell can fix it:
+
+- A tool call and its result are kept or dropped together.
+- Records stay in the order `load()` returned them.
+- User messages and runtime notices can be dropped but not rewritten.
+- The current request (`locked`) is put back if left out and cannot change.
+- A save that grows the context must stay under the limit.
+
+The edit applies when the cell ends, to the next model call; the latest `save` in a cell wins. Dropped and rewritten messages stay in the ledger, readable with `history()`.
 
 ## Hints
 

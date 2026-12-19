@@ -12,7 +12,7 @@ nano-rlm runs as an [Agent Client Protocol](https://agentclientprotocol.com/) ag
 - **One persistent kernel.** By default the model has a single tool, `ipython`. Shell work goes through `rlm.shell.run` or `!cmd`, edits through the pre-imported `edit`, and variables, imports and loaded data persist from cell to cell.
 - **Recursion from Python.** `await rlm.agent.spawn(task=...)` returns a handle to a sub-agent that keeps running across cells. Agents report to their parent's inbox, and the parent waits, steers, reads their history or cancels them.
 - **Supervised background work.** Shell jobs, long-lived services and watches on agents, jobs and paths are owned by a supervisor, so they survive a lost variable or a kernel crash.
-- **Unbounded sessions.** The engine compacts the context into a handoff summary when it runs out of room; the kernel keeps its state and the full history stays readable from Python.
+- **Unbounded sessions.** The engine compacts the context into a handoff summary when it runs out of room; in edit mode the agent manages its own context instead. Either way the kernel keeps its state and the full history stays readable from Python.
 - **Continual harness.** Prompt notes, memories, skill entries, sub-agent specs and past episodes persist beside the system prompt, written by the agent itself, and authored skill packages persist across sessions.
 - **Tools where they belong.** Native tool calls (`bash`, `edit`, `fetch`), Python tool packages, `SKILL.md` workflows, and MCP servers whose credentials never reach the kernel.
 - **Split execution.** The agent loop and credentials can stay in the harness while the tools run in a separate workspace, over stdio or TCP.
@@ -83,7 +83,7 @@ Run it with `uv run python quickstart.py`. The session's ledger lands in `~/.rlm
 | [Runtime contract](docs/runtime-contract.md) | The ACP surface: the runtime object, policy, prompts, steering, snapshots and tracing headers |
 | [Python API](docs/python-api.md) | The `rlm` namespace in the kernel: agents, inbox, shell jobs, services, watches, history, hints |
 | [Tools and skills](docs/tools.md) | Native tools, built-in Python tools, tool packages, `SKILL.md` skills, MCP servers, the kernel's environment |
-| [Context and history](docs/context.md) | Compaction, tool-output truncation, the `messages.jsonl` ledger and reading it back |
+| [Context and history](docs/context.md) | Compaction, edit mode, tool-output truncation, the `messages.jsonl` ledger and reading it back |
 | [Kernel and processes](docs/processes.md) | Timeouts, crash recovery, and which processes outlive a call, a restart or the session |
 | [Split execution](docs/split-execution.md) | Running the tools in a separate workspace, over stdio or TCP |
 | [Continual harness](docs/continual-harness.md) | Durable harness entries the agent writes, authored skills and episodes |

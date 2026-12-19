@@ -11,7 +11,7 @@ nano-rlm gives a model one place to work, a persistent IPython kernel, and lets 
 
 **ACP agent.** `rlm --acp` serves the [Agent Client Protocol](https://agentclientprotocol.com/) over stdio. Each ACP session owns one engine for its lifetime. The session is configured entirely by the [runtime contract](runtime-contract.md) the client sends; nothing is read from the process environment except `RLM_HOME`.
 
-**Engine** (`RLMEngine`). The agent loop: it sends the conversation to the model, runs the tool calls the model makes, appends every message to the ledger, and compacts the context when it runs out of room. Model credentials live here and in the supervisor, never in the kernel.
+**Engine** (`RLMEngine`). The agent loop: it sends the conversation to the model, runs the tool calls the model makes, appends every message to the ledger, and compacts the context when it runs out of room, unless the agent manages its context itself ([edit mode](context.md#edit-mode)). Model credentials live here and in the supervisor, never in the kernel.
 
 **IPython kernel.** One persistent Jupyter kernel per agent, running in rlm's own Python. Variables, imports and loaded data persist across cells, across turns and across compaction. The `rlm` package is importable in it, and enabled built-in Python tools (`edit`, `fetch`, ...) and installed tool packages are pre-imported by name. The kernel starts from a minimal environment, so ambient credentials do not reach it ([details](tools.md#the-kernels-environment)).
 
@@ -26,7 +26,7 @@ nano-rlm gives a model one place to work, a persistent IPython kernel, and lets 
 1. The client sends `session/prompt`. The engine appends the prompt to the ledger and asks the supervisor for a model-call slot (`max_concurrent_subagents` bounds calls across the whole tree).
 2. The model answers with text or tool calls. For an `ipython` call the engine runs the cell in the kernel; native `bash`, `edit` and `fetch` calls run beside it.
 3. While the cell runs, its `rlm.*` calls (spawn an agent, read the inbox, start a job) go to the supervisor and return into the cell.
-4. The tool result enters the conversation, truncated to its first and last 10 KB when longer ([details](context.md#tool-output)). The engine loops until the model answers without tool calls, a budget runs out, or the client cancels.
+4. The tool result enters the conversation, truncated to its first and last 10 KB when longer ([details](context.md#tool-output)). In [edit mode](context.md#edit-mode), an edit the cell saved with `rlm.context` becomes the context first, and the result joins it. The engine loops until the model answers without tool calls, a budget runs out, or the client cancels.
 5. The answer goes back to the client as an agent message, and the ACP response carries a credential-free snapshot of usage, metrics and limits.
 
 Between turns, the kernel and every supervisor-owned resource stay alive; the next prompt continues the same conversation.

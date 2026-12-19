@@ -1,0 +1,398 @@
+"""Edit mode: the model edits its own context with rlm.context."""
+
+from __future__ import annotations
+
+import json
+import sys
+from copy import deepcopy
+from typing import Any
+
+import httpx
+import pytest
+from openai import BadRequestError
+from conftest import (
+    DummyChoice,
+    DummyClient,
+    DummyMessage,
+    DummyResponse,
+    DummyToolCall,
+    DummyUsage,
+    make_runtime_config,
+)
+
+from rlm.config import ExecutionPolicy, RuntimeConfig
+from rlm.context_edit import (
+    STUB_NOTE,
+    Budget,
+    ContextEditError,
+    plan_edit,
+    plan_rollback,
+    render,
+)
+from rlm.engine import RLMEngine
+from rlm.history import History
+
+
+def _call(index: int, code: str = "x") -> dict:
+    return {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": f"c{index}",
+                "type": "function",
+                "function": {
+                    "name": "ipython",
+                    "arguments": json.dumps({"code": code}),
+                },
+            }
+        ],
+    }
+
+
+def _result(index: int, text: str) -> dict:
+    return {"role": "tool", "tool_call_id": f"c{index}", "content": text}
+
+
+CONTEXT = [
+    {"role": "system", "content": "sys"},
+    {"role": "user", "content": "task"},
+    _call(2, "print(1)"),
+    _result(2, "one " * 50),
+    _call(4, "print(2)"),
+    _result(4, "two"),
+    _call(6, "edit"),
+]
+INDICES = list(range(len(CONTEXT)))
+
+
+def _plan(items, *, locked=frozenset({1}), notes=frozenset(), budget=None):
+    return plan_edit(
+        items,
+        window=0,
+        indices=INDICES,
+        messages=CONTEXT,
+        locked=set(locked),
+        notes=set(notes),
+        budget=budget or Budget(tokens=1_000, limit=10_000),
+    )
+
+
+def test_render_hides_the_system_prompt_and_the_in_flight_call():
+    records = render(INDICES, CONTEXT, locked={1}, notes=set())
+    assert [r["i"] for r in records] == [1, 2, 3, 4, 5]
+    assert records[0] == {"i": 1, "role": "user", "text": "task", "locked": True}
+    assert records[1]["call"] == "print(1)"
+    assert records[2]["text"] == "one " * 50
+
+
+def test_plan_rewrites_drops_and_inserts_notes():
+    plan = _plan(
+        [
+            {"i": 1},
+            {"text": "ledger: printed one and two"},
+            {"i": 4},
+            {"i": 5, "text": "2"},
+        ]
+    )
+    assert plan.dropped == [2, 3]
+    assert plan.rewritten == [5]
+    assert [index for index, _ in plan.entries] == [0, 1, None, 4, None]
+    assert plan.entries[4][1] == _result(4, "2")
+    assert "ledger: printed one and two" in plan.entries[2][1]["content"]
+    assert plan.tokens_after < plan.tokens_before
+
+
+def test_plan_rewrites_call_code_and_keeps_its_id():
+    plan = _plan(
+        [{"i": 1}, {"i": 2, "call": "print('one')"}, {"i": 3}, {"i": 4}, {"i": 5}]
+    )
+    message = plan.entries[2][1]
+    assert message["tool_calls"][0]["id"] == "c2"
+    assert json.loads(message["tool_calls"][0]["function"]["arguments"]) == {
+        "code": "print('one')"
+    }
+
+
+@pytest.mark.parametrize(
+    ("items", "reason"),
+    [
+        ([{"i": 1}, {"i": 2}, {"i": 4}, {"i": 5}], "kept or dropped together"),
+        ([{"i": 1}, {"i": 3}, {"i": 4}, {"i": 5}], "kept or dropped together"),
+        ([{"i": 1}, {"i": 2}, {"text": "n"}, {"i": 3}], "between a tool call"),
+        ([{"i": 1}, {"i": 4}, {"i": 5}, {"i": 2}, {"i": 3}], "out of order"),
+        ([{"i": 1, "text": "other task"}], "not rewritten"),
+        ([{"i": 1}, {"i": 6}], "not an editable message"),
+        ([{"i": True}], "integer"),
+        ([{"i": 1}, {"i": 1}], "twice"),
+        ([{"text": "\ud800"}], "UTF-8"),
+        ([{"i": 1}, {"i": 2}, {"i": 3}, {"i": 4}, {"i": 5}], "changes nothing"),
+    ],
+)
+def test_plan_rejects_invalid_saves(items, reason):
+    with pytest.raises(ContextEditError, match=reason):
+        _plan(items)
+
+
+def test_locked_prompt_is_reinserted_and_cannot_change():
+    plan = _plan([{"i": 4}, {"i": 5}])
+    assert [index for index, _ in plan.entries][:2] == [0, 1]
+    with pytest.raises(ContextEditError, match="current request"):
+        _plan([{"i": 1, "text": "changed"}], locked={1}, notes={1})
+
+
+def test_stub_separates_assistant_messages_left_adjacent():
+    context = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "task"},
+        {"role": "assistant", "content": "answer one"},
+        {
+            "role": "user",
+            "content": '<runtime_event kind="notice">\nx\n</runtime_event>',
+        },
+        {"role": "assistant", "content": "answer two"},
+        {"role": "user", "content": "next"},
+        _call(6),
+    ]
+    plan = plan_edit(
+        [{"i": 1}, {"i": 2}, {"i": 4}, {"i": 5}],
+        window=0,
+        indices=list(range(len(context))),
+        messages=context,
+        locked={5},
+        notes=set(),
+        budget=Budget(tokens=100, limit=1_000),
+    )
+    roles = [m["role"] for _, m in plan.entries]
+    assert roles == ["system", "user", "assistant", "user", "assistant", "user"]
+    assert STUB_NOTE in plan.entries[3][1]["content"]
+
+
+def test_growth_needs_a_known_limit_and_room():
+    note = {"text": "x" * 4_000}
+    with pytest.raises(ContextEditError, match="no context limit"):
+        _plan([{"i": 1}, note], budget=Budget(tokens=1_000, limit=None))
+    with pytest.raises(ContextEditError, match="past the"):
+        _plan([{"i": 1}, note], budget=Budget(tokens=1_000, limit=1_100))
+    assert _plan([{"i": 1}, note], budget=Budget(tokens=1_000, limit=100_000)).notes
+
+
+def test_rollback_drops_newest_call_groups_and_keeps_user_messages():
+    context = [*CONTEXT[:6], {"role": "user", "content": "steer"}]
+    rollback = plan_rollback(
+        list(range(7)), context, tokens=1_000, target=600, keep={0, 1}
+    )
+    assert rollback.dropped_calls == [4] or rollback.dropped_calls == [2, 4]
+    assert 6 in [index for index, _ in rollback.kept]
+    assert all(index not in rollback.dropped for index in (0, 1, 6))
+    assert plan_rollback([0, 1], context[:2], tokens=10, target=1, keep={0, 1}) is None
+
+
+# --- engine ------------------------------------------------------------------
+
+
+def _overflow() -> BadRequestError:
+    response = httpx.Response(
+        400, request=httpx.Request("POST", "http://interceptor/v1/chat/completions")
+    )
+    message = "This model's maximum context length is 4096 tokens."
+    return BadRequestError(
+        message, response=response, body={"error": {"message": message}}
+    )
+
+
+class _Client(DummyClient):
+    """Replays scripted turns, each a message with its usage, or an exception."""
+
+    def __init__(self, turns: list[Any]):
+        super().__init__([])
+        self.turns = list(turns)
+
+    async def create(self, **kwargs: Any) -> DummyResponse:
+        self.calls.append(deepcopy(kwargs))
+        turn = self.turns.pop(0)
+        if isinstance(turn, BaseException):
+            raise turn
+        message, prompt_tokens = turn
+        return DummyResponse(
+            choices=[DummyChoice(message=message)],
+            usage=DummyUsage(prompt_tokens=prompt_tokens, completion_tokens=10),
+        )
+
+
+def _cell(code: str, id: str) -> DummyMessage:
+    return DummyMessage(tool_calls=[DummyToolCall("ipython", {"code": code}, id=id)])
+
+
+def _config(split: bool = False, **policy: Any) -> RuntimeConfig:
+    config = make_runtime_config(
+        policy=ExecutionPolicy(
+            compaction=False,
+            context_edits=True,
+            summarize_at_tokens=policy.pop("limit", 50_000),
+            max_depth=0,
+            **policy,
+        )
+    )
+    if split:
+        config = config.model_copy(
+            update={
+                "execution_command": (sys.executable, "-m", "rlm.execution"),
+                "builtin_tools": ("ipython",),
+            }
+        )
+    return config
+
+
+EDIT = """\
+ctx = await rlm.context.load()
+big = next(r for r in ctx if r["role"] == "tool")
+big["text"] = "short"
+ctx.insert(len(ctx), {"text": "ledger: the big output said X"})
+await rlm.context.save(ctx)
+"""
+
+
+@pytest.mark.parametrize("split", [False, True])
+async def test_an_accepted_edit_becomes_the_next_context(session, split):
+    client = _Client(
+        [
+            (_cell("print('X' * 3000)", "c1"), 100),
+            (_cell(EDIT, "c2"), 900),
+            (DummyMessage(content="done"), 300),
+        ]
+    )
+    engine = RLMEngine(client=client, session=session, runtime_config=_config(split))  # type: ignore
+
+    result = await engine.run("read and tidy up")
+
+    assert result.answer == "done"
+    sent = client.calls[2]["messages"]
+    roles = [m["role"] for m in sent]
+    assert roles == ["system", "user", "assistant", "tool", "user", "assistant", "tool"]
+    assert sent[3] == {"role": "tool", "tool_call_id": "c1", "content": "short"}
+    assert "ledger: the big output said X" in sent[4]["content"]
+    assert sent[5]["tool_calls"][0]["id"] == "c2"
+    assert sent[6]["content"] == ""
+
+    history = History(session.dir)
+    reasons = [window.reason for window in history.windows]
+    assert reasons == ["start", "edit"]
+    original = history.windows[0].message_indices[3]
+    assert history.messages[original]["content"].startswith("X" * 3000)
+    (record,) = [e for e in history.events if e["type"] == "context_edit"]
+    assert (record["dropped"], list(record["rewritten"].values())) == ([], [original])
+
+    snapshot = engine.execution_snapshot()
+    assert snapshot["metrics"]["num_context_edits"] == 1
+    assert snapshot["limits"]["context_edits"] is True
+    edges = snapshot["semantic_edges"]["edges"]
+    into_last = {
+        e["type"]
+        for e in edges
+        if e["target_request_id"] == edges[-1]["target_request_id"]
+    }
+    assert into_last == {"compaction", "context_edit"}
+    await engine.aclose()
+
+
+async def test_a_rejected_save_raises_in_the_cell_and_changes_nothing(session):
+    code = (
+        "ctx = await rlm.context.load()\n"
+        "try:\n"
+        "    await rlm.context.save([r for r in ctx if r['role'] != 'tool'])\n"
+        "except ValueError as error:\n"
+        "    print('rejected:', error)\n"
+    )
+    client = _Client(
+        [
+            (_cell("print('x')", "c1"), 100),
+            (_cell(code, "c2"), 200),
+            (DummyMessage(content="done"), 300),
+        ]
+    )
+    engine = RLMEngine(client=client, session=session, runtime_config=_config())  # type: ignore
+
+    await engine.run("try a bad edit")
+
+    output = client.calls[2]["messages"][-1]["content"]
+    assert "rejected:" in output and "kept or dropped together" in output
+    assert [w.reason for w in History(session.dir).windows] == ["start"]
+    assert engine.execution_snapshot()["metrics"]["num_context_edits_rejected"] == 1
+    await engine.aclose()
+
+
+def test_edit_mode_replaces_compaction():
+    with pytest.raises(ValueError, match="replaces compaction"):
+        ExecutionPolicy(context_edits=True)
+
+
+async def test_rollback_at_the_limit_then_the_run_ends_without_an_edit(session):
+    client = _Client(
+        [
+            (_cell("print('a')", "c1"), 100),
+            (_cell("print('b')", "c2"), 900),
+            (_cell("print('c')", "c3"), 900),
+            (_cell("print('d')", "c4"), 900),
+        ]
+    )
+    config = _config(limit=500, max_context_rollbacks=1)
+    engine = RLMEngine(client=client, session=session, runtime_config=config)  # type: ignore
+
+    result = await engine.run("keep printing")
+
+    assert engine.stop_reason == "compaction_failed"
+    assert "no room was freed" in result.answer
+    after_first = client.calls[2]["messages"]
+    assert "rolled back out of it" in after_first[-1]["content"]
+    assert not any(m.get("tool_call_id") == "c2" for m in after_first)
+    assert "final turn" in client.calls[3]["messages"][-1]["content"]
+
+    history = History(session.dir)
+    assert [w.reason for w in history.windows].count("overflow_rollback") == 2
+    rollbacks = [e for e in history.events if e["type"] == "context_rollback"]
+    assert [r["final_turn"] for r in rollbacks] == [False, True]
+    edges = engine.execution_snapshot()["semantic_edges"]["edges"]
+    assert "context_rollback" in {e["type"] for e in edges}
+    assert engine.execution_snapshot()["metrics"]["num_context_rollbacks"] == 1
+    await engine.aclose()
+
+
+async def test_provider_overflow_rolls_back_and_retries(session):
+    client = _Client(
+        [
+            (_cell("print('a')", "c1"), 100),
+            _overflow(),
+            (DummyMessage(content="done"), 100),
+        ]
+    )
+    engine = RLMEngine(client=client, session=session, runtime_config=_config())  # type: ignore
+
+    result = await engine.run("go")
+
+    assert result.answer == "done"
+    retried = client.calls[2]["messages"]
+    assert not any(m.get("tool_call_id") == "c1" for m in retried)
+    assert "rolled back out of it" in retried[-1]["content"]
+    await engine.aclose()
+
+
+async def test_a_failed_prompt_restores_the_context_from_before_the_edit(session):
+    client = _Client(
+        [
+            (_cell("print('X' * 3000)", "c1"), 100),
+            (_cell(EDIT, "c2"), 900),
+            RuntimeError("provider down"),
+            (DummyMessage(content="fine"), 100),
+        ]
+    )
+    engine = RLMEngine(client=client, session=session, runtime_config=_config())  # type: ignore
+
+    with pytest.raises(RuntimeError, match="provider down"):
+        await engine.prompt("tidy")
+    restored = session.messages
+    assert [m["role"] for m in restored] == ["system"]
+
+    assert (await engine.prompt("again")).answer == "fine"
+    assert client.calls[-1]["messages"][: len(restored)] == restored
+    await engine.aclose()

@@ -174,6 +174,14 @@ class RLMMetrics:
     num_harness_writes: int = 0
     num_harness_writes_global: int = 0
 
+    # Edit mode (policy.context_edits): the agent's own context edits.
+    num_context_edits: int = 0
+    num_context_edits_rejected: int = 0
+    context_edit_tokens_removed: int = 0
+    """Estimated tokens the accepted edits removed, net of what they added."""
+    num_context_rollbacks: int = 0
+    context_rollback_messages_dropped: int = 0
+
     stop_reason: str = ""
 
     # Internal counters for derived metrics

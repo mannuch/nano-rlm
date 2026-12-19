@@ -183,6 +183,15 @@ class BrokerHintsRequest(TypedDict):
     tags: list[Annotated[str, Field(min_length=1, max_length=64)]]
 
 
+class BrokerContextRequest(TypedDict):
+    __pydantic_config__ = ConfigDict(extra="forbid", strict=True)
+    op: Literal["context.load", "context.save"]
+    capability: Annotated[str, Field(min_length=1)]
+    scope_id: Annotated[str, Field(min_length=1)]
+    window: int | None
+    records: list[Any]
+
+
 class BrokerShellListRequest(TypedDict):
     __pydantic_config__ = ConfigDict(extra="forbid", strict=True)
     op: Literal["shell.list"]
@@ -400,6 +409,7 @@ BrokerRequest = Annotated[
     | BrokerShellHandleRequest
     | BrokerShellEnvRequest
     | BrokerHintsRequest
+    | BrokerContextRequest
     | BrokerHarnessCallRequest
     | BrokerHarnessHistoryRequest
     | BrokerShellReadRequest
