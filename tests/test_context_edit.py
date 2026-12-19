@@ -345,6 +345,7 @@ async def test_rollback_at_the_limit_then_the_run_ends_without_an_edit(session):
     assert "no room was freed" in result.answer
     after_first = client.calls[2]["messages"]
     assert "rolled back out of it" in after_first[-1]["content"]
+    assert "tokens are fixed" in after_first[-1]["content"]
     assert not any(m.get("tool_call_id") == "c2" for m in after_first)
     assert "final turn" in client.calls[3]["messages"][-1]["content"]
 

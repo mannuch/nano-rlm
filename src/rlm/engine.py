@@ -47,9 +47,12 @@ from rlm.context_edit import (
     Budget,
     ContextEdits,
     EditPlan,
+    fixed_tokens,
+    largest_editable,
     limit_notice,
     plan_rollback,
 )
+from rlm.context_edit import size as context_size
 from rlm.harness import (
     EPISODE_CONTENT_CHARS,
     EPISODE_PROMPTS,
@@ -1634,7 +1637,27 @@ class RLMEngine:
             if rollback is not None
             else []
         )
-        notice, provenance = limit_notice(dropped, limit=limit, final=final)
+        locked = self._locked_indices()
+        kept_indices = [i for i, _ in kept]
+        kept_messages = [m for _, m in kept]
+        kept_tokens = (
+            tokens
+            if rollback is None
+            else round(
+                tokens * context_size(kept_messages) / (context_size(messages) or 1)
+            )
+        )
+        notice, provenance = limit_notice(
+            dropped,
+            limit=limit,
+            final=final,
+            fixed=fixed_tokens(
+                kept_indices, kept_messages, tokens=kept_tokens, locked=locked
+            ),
+            largest=largest_editable(
+                kept_indices, kept_messages, tokens=kept_tokens, locked=locked
+            ),
+        )
         notice_index = self.session.log(
             {"type": "context_message", "message": notice, "provenance": provenance}
         )

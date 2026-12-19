@@ -611,10 +611,51 @@ def plan_rollback(
     )
 
 
+def fixed_tokens(
+    indices: Sequence[int], messages: Sequence[dict], *, tokens: int, locked: set[int]
+) -> int:
+    """Estimated tokens of ``tokens`` that no edit can remove: the system message and
+    the locked messages, scaled by their share of the serialized context."""
+    total = size(messages)
+    if not total:
+        return 0
+    fixed = [
+        message
+        for index, message in zip(indices, messages, strict=True)
+        if message.get("role") == "system" or index in locked
+    ]
+    return round(tokens * size(fixed) / total)
+
+
+def largest_editable(
+    indices: Sequence[int],
+    messages: Sequence[dict],
+    *,
+    tokens: int,
+    locked: set[int],
+    count: int = 5,
+) -> list[tuple[int, str, int]]:
+    """The ``count`` largest messages an edit can remove or shrink, as ``(index,
+    role, estimated tokens)``, largest first."""
+    per_char = tokens / (size(messages) or 1)
+    sizes = [
+        (index, message.get("role") or "?", round(per_char * size([message])))
+        for index, message in _editable(indices, messages)
+        if index not in locked
+    ]
+    return sorted(sizes, key=lambda item: -item[2])[:count]
+
+
 def limit_notice(
-    dropped: Sequence[tuple[int, dict]], *, limit: int, final: bool
+    dropped: Sequence[tuple[int, dict]],
+    *,
+    limit: int,
+    final: bool,
+    fixed: int | None = None,
+    largest: Sequence[tuple[int, str, int]] = (),
 ) -> tuple[dict, dict]:
-    """The runtime notice a rollback leaves: what was dropped and what to do now."""
+    """The runtime notice a rollback leaves: what was dropped, where the room is, and
+    what to do now."""
     lines = []
     for index, message in dropped:
         call = _call_text(message)
@@ -635,10 +676,36 @@ def limit_notice(
         "jobs with `await rlm.agent.list()` and `await rlm.shell.list()` before "
         "repeating anything."
     )
-    action = (
-        "This is your final turn: free room with rlm.context now, or the session ends."
-        if final
-        else "Free room with rlm.context now, before continuing the task."
+    room = []
+    if fixed is not None:
+        room.append(
+            f"About {fixed:,} of the {limit:,} tokens are fixed: the system prompt and "
+            "the current request, which no edit removes."
+        )
+    if largest:
+        room.append(
+            "Largest messages you can drop or shorten: "
+            + ", ".join(
+                f"message {index} ({role}, ~{tokens:,} tokens)"
+                for index, role, tokens in largest
+            )
+            + "."
+        )
+    how = (
+        "Load, edit and save in one cell, and don't print the whole context: printed "
+        "output is added to it."
     )
-    text = head + "\n\nRolled back:\n" + "\n".join(lines) + "\n\n" + action
+    action = (
+        "This is your final turn: free room with rlm.context now, or the session ends. "
+        if final
+        else "Free room with rlm.context now, before continuing the task. "
+    ) + how
+    text = (
+        head
+        + "\n\nRolled back:\n"
+        + "\n".join(lines)
+        + "\n\n"
+        + ("\n".join(room) + "\n\n" if room else "")
+        + action
+    )
     return runtime_event(LIMIT_KIND, text)
