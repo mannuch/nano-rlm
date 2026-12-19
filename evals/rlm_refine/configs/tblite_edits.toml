@@ -9,7 +9,7 @@ id = "openthoughts-tblite"
 
 [env.agent.harness]
 id = "rlm-refine"
-version = "b90b1f8baff7dac87308dbd954707680179c4e5f"
+version = "7b843277c3c35370fd8481b5e5a7885f59b1d30b"
 
 [env.agent.harness.policy]
 compaction = false
