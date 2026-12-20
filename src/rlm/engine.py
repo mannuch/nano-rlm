@@ -85,6 +85,7 @@ from rlm.refinement import (
 )
 from rlm.session import Session
 from rlm.staircase import Block, Staircase, select_tail
+from rlm.compaction import ROLLUP_SYSTEM
 from rlm.skills import enable_builtin_skills
 from rlm.supervisor import SessionTreeSupervisor
 from rlm.tools import (
@@ -2019,7 +2020,7 @@ class RLMEngine:
                 tier, start, end = key
                 children = self._staircase.children(tier, start, end)
                 request = [
-                    self.session.messages[0],
+                    {"role": "system", "content": ROLLUP_SYSTEM},
                     {
                         "role": "user",
                         "content": self.prompts["rollup"]

@@ -48,6 +48,14 @@ summary as plain text.
 
 """
 
+ROLLUP_SYSTEM = (
+    "You merge summaries of an agent's earlier work into one summary. You do not "
+    "continue the work, call tools or answer the task: reply only with the merged "
+    "summary as plain text."
+)
+"""System message of a rollup request, in place of the agent's own system prompt,
+which would draw the model into continuing the task instead of summarizing it."""
+
 CUT_REPLY_NOTE = (
     "\n\nYour last reply ran into the model's context window and was cut off mid-thought. "
     "Record where that reply left off and what you were about to do next, so the work "

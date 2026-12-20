@@ -25,6 +25,7 @@ from rlm.compaction import (
     CUT_REPLY_NOTE,
     PINNED_PROMPT_NOTE,
     ROLLUP_PROMPT,
+    ROLLUP_SYSTEM,
     STAIRCASE_FRAMING,
     TOOL_OUTPUT_STUB,
     CompactionFailed,
@@ -922,7 +923,7 @@ async def test_staircase_rolls_up_branch_summaries(session):
     rollup_call = client.calls[4]
     assert "tools" not in rollup_call and "tool_choice" not in rollup_call
     assert rollup_call["max_tokens"] == engine.summary_budget_tokens
-    assert rollup_call["messages"][0]["role"] == "system"
+    assert rollup_call["messages"][0] == {"role": "system", "content": ROLLUP_SYSTEM}
     assert rollup_call["messages"][1]["content"].startswith(ROLLUP_PROMPT)
     assert "[tier 1 | branch 0" in rollup_call["messages"][1]["content"]
     assert "branch two" in rollup_call["messages"][1]["content"]
