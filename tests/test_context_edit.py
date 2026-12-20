@@ -350,6 +350,32 @@ async def test_an_accepted_edit_becomes_the_next_context(session, split):
     await engine.aclose()
 
 
+async def test_dropping_tool_results_by_role_keeps_their_calls_with_stubs(session):
+    code = (
+        "ctx = await rlm.context.load()\n"
+        "await rlm.context.save([r for r in ctx if r['role'] != 'tool'])\n"
+    )
+    client = _Client(
+        [
+            (_cell("print('X' * 3000)", "c1"), 100),
+            (_cell(code, "c2"), 900),
+            (DummyMessage(content="done"), 300),
+        ]
+    )
+    engine = RLMEngine(client=client, session=session, runtime_config=_config())  # type: ignore
+
+    await engine.run("tidy up")
+
+    sent = client.calls[2]["messages"]
+    roles = [m["role"] for m in sent]
+    assert roles == ["system", "user", "assistant", "tool", "assistant", "tool"]
+    assert sent[3]["tool_call_id"] == "c1"
+    assert "removed by a context edit" in sent[3]["content"]
+    repaired = "[context edit repaired: message(s) 3: tool results dropped"
+    assert repaired in sent[5]["content"]
+    await engine.aclose()
+
+
 async def test_a_rejected_save_raises_in_the_cell_and_changes_nothing(session):
     code = (
         "ctx = await rlm.context.load()\n"

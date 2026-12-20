@@ -483,7 +483,8 @@ oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, and wh
 apply `call` (the code of your tool call), `images`, `note` (a note you wrote), `runtime`
 (a runtime notice) and `locked` (the current request, which stays as written). Change the
 list, then `await rlm.context.save(ctx)`, in the same cell:
-- leave a record out to drop it; a tool call and its result are kept or dropped together;
+- leave a record out to drop it; a dropped tool result whose call you keep becomes a
+  short stub, and a kept result whose call you drop becomes a note;
 - change `text` or `call` to rewrite a tool result, your own text, your code or one of
   your notes; set `images` to 0 to drop a result's images; user messages and runtime
   notices can be dropped but not rewritten;

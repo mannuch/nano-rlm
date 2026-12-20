@@ -24,7 +24,7 @@ With `policy.context_edits` (and `compaction: false`), the agent manages its own
 
 - it adds `past 25% of the limit` (then 50%, 75%) the first time the context crosses each mark, and again after the context drops back below one;
 - it adds `close to the limit: free room with rlm.context now` on every result once the room left is under the larger of 10% of the limit and twice the largest of the last three tool results, so a large output does not jump straight past the limit;
-- after an accepted edit, a second line gives the size before and after and the tokens the next call re-reads.
+- after an accepted edit, a second line gives the size before and after and the tokens the next call re-reads, and one more line names each repair the save needed (see below).
 
 The line is part of the tool result, so the ledger records it too.
 

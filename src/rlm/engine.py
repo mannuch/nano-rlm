@@ -1655,7 +1655,7 @@ class RLMEngine:
     ) -> str:
         """The line edit mode appends to every tool result: the context's estimated
         size against its limit and how much of it no edit can remove, a reminder as
-        it fills, and a receipt after an edit."""
+        it fills, and a receipt after an edit, with any repairs the save needed."""
         limit = self.summarize_at_tokens
         fixed = fixed_tokens(
             self.session.context_indices,
@@ -1689,6 +1689,8 @@ class RLMEngine:
                 )
                 + "]"
             )
+        for repair in edit.repairs if edit is not None else ():
+            line += f"\n[context edit repaired: {repair}]"
         return line
 
     def _roll_back_context(self, tokens: int, *, ceiling: int | None = None) -> bool:
