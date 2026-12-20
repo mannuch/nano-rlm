@@ -47,10 +47,12 @@ from rlm.context_edit import (
     Budget,
     ContextEdits,
     EditPlan,
+    cap_output,
     fixed_tokens,
     largest_editable,
     limit_notice,
     plan_rollback,
+    rollback_target,
 )
 from rlm.context_edit import size as context_size
 from rlm.harness import (
@@ -1259,6 +1261,17 @@ class RLMEngine:
                     edit_only=not tool_result.content.strip()
                     and not tool_result.images,
                 )
+            if self.context_edits and self.summarize_at_tokens is not None:
+                content = cap_output(
+                    content,
+                    base_tokens=(
+                        edit.tokens_after
+                        if edit is not None and edit.tokens_after is not None
+                        else usage.total
+                    ),
+                    limit=self.summarize_at_tokens,
+                    ledger_index=self.session.message_count,
+                )
             self.session.log_tool_result(
                 turn,
                 tool_name,
@@ -1619,10 +1632,7 @@ class RLMEngine:
             position = indices.index(self._limit_notice_index)
             del indices[position]
             messages = messages[:position] + messages[position + 1 :]
-        # Each rollback past the third without an edit digs deeper, so an output
-        # that keeps refilling the context cannot livelock the agent.
-        deeper = max(0, self._rollbacks_since_edit - 2)
-        target = int(limit * max(0.9 - 0.15 * deeper, 0.25))
+        target = rollback_target(limit, self._rollbacks_since_edit)
         keep = {indices[0], *self._locked_indices()}
         rollback = (
             None

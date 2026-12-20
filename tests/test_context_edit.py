@@ -25,6 +25,7 @@ from rlm.context_edit import (
     STUB_NOTE,
     Budget,
     ContextEditError,
+    cap_output,
     plan_edit,
     plan_rollback,
     render,
@@ -198,6 +199,19 @@ def test_growth_needs_a_known_limit_and_room():
     assert _plan([{"i": 1}, note], budget=Budget(tokens=1_000, limit=100_000)).notes
 
 
+def test_cap_output_keeps_head_and_tail_under_the_limit():
+    text = "".join(f"line {n}\n" for n in range(2_000))
+    assert cap_output(text, base_tokens=1_000, limit=50_000, ledger_index=7) == text
+
+    capped = cap_output(text, base_tokens=12_000, limit=16_000, ledger_index=7)
+    assert capped.startswith("line 0\n") and capped.endswith("line 1999\n")
+    assert "ledger message 7" in capped and "16,000-token limit" in capped
+    assert 12_000 + len(capped) // 4 <= 16_000 - 2_000 + 60
+
+    floor = cap_output(text, base_tokens=20_000, limit=16_000, ledger_index=7)
+    assert len(floor) < 1_000
+
+
 def test_rollback_drops_newest_call_groups_and_keeps_user_messages():
     context = [*CONTEXT[:6], {"role": "user", "content": "steer"}]
     rollback = plan_rollback(
@@ -348,6 +362,28 @@ def test_edit_mode_replaces_compaction():
         ExecutionPolicy(context_edits=True)
 
 
+async def test_an_output_that_would_overflow_is_cut_not_rolled_back(session):
+    client = _Client(
+        [
+            (_cell("print('X' * 60_000)", "c1"), 45_000),
+            (DummyMessage(content="done"), 100),
+        ]
+    )
+    engine = RLMEngine(client=client, session=session, runtime_config=_config())  # type: ignore
+
+    result = await engine.run("print a lot")
+
+    assert result.answer == "done"
+    shown = client.calls[1]["messages"][-1]["content"]
+    assert "cut to keep your context under its 50,000-token limit" in shown
+    assert 45_000 + len(shown) // 4 < 50_000
+    history = History(session.dir)
+    assert "overflow_rollback" not in [w.reason for w in history.windows]
+    index = int(shown.split("ledger message ")[1].split(".")[0])
+    assert history.messages[index]["content"].count("X") == 60_000
+    await engine.aclose()
+
+
 async def test_rollback_at_the_limit_then_the_run_ends_without_an_edit(session):
     client = _Client(
         [
@@ -367,6 +403,7 @@ async def test_rollback_at_the_limit_then_the_run_ends_without_an_edit(session):
     after_first = client.calls[2]["messages"]
     assert "rolled back out of it" in after_first[-1]["content"]
     assert "tokens are fixed" in after_first[-1]["content"]
+    assert "re-running them unchanged" in after_first[-1]["content"]
     assert not any(m.get("tool_call_id") == "c2" for m in after_first)
     assert "final turn" in client.calls[3]["messages"][-1]["content"]
 

@@ -631,7 +631,46 @@ class ContextEdits:
             self.tokens_removed += max(plan.tokens_before - plan.tokens_after, 0)
 
 
-# --- rolling back at the limit -------------------------------------------------
+# --- at the limit ---------------------------------------------------------------
+
+RESERVE_TOKENS = 2_048
+"""Room kept free under the limit for the agent's next reply, at most an eighth of the
+limit: a tool result is cut to leave it, and a rollback frees it."""
+
+OUTPUT_FLOOR_TOKENS = 128
+"""The least of a tool result an agent is shown, however full its context is."""
+
+
+def reserve(limit: int) -> int:
+    return min(RESERVE_TOKENS, limit // 8)
+
+
+def cap_output(text: str, *, base_tokens: int, limit: int, ledger_index: int) -> str:
+    """``text`` cut to its head and tail so that a context of ``base_tokens`` plus it
+    stays a reserve under ``limit``, keeping at least ``OUTPUT_FLOOR_TOKENS``. The agent
+    always sees the result it asked for, and the full text stays at ``ledger_index``."""
+    room = limit - reserve(limit) - base_tokens
+    if (len(text) + 3) // 4 <= room:
+        return text
+    keep = 4 * max(room, OUTPUT_FLOOR_TOKENS)
+    head = text[: keep // 2]
+    tail = text[len(text) - keep // 2 :]
+    cut = (len(text) - len(head) - len(tail) + 3) // 4
+    return (
+        f"{head}\n[... ~{cut:,} tokens of this output cut to keep your context under "
+        f"its {limit:,}-token limit; the full output is ledger message {ledger_index}. "
+        "Narrow the command (head, grep, a count) or free room with rlm.context ...]\n"
+        f"{tail}"
+    )
+
+
+def rollback_target(limit: int, rollbacks_since_edit: int) -> int:
+    """The size a rollback brings the context down to: a reserve under the limit, the
+    least that leaves room to edit, and a reserve deeper for each rollback past the
+    third without an edit, so an output that keeps refilling the context cannot
+    livelock the agent."""
+    depth = max(1, rollbacks_since_edit - 2)
+    return max(limit - reserve(limit) * depth, limit // 4)
 
 
 @dataclass
@@ -749,6 +788,11 @@ def limit_notice(
         "jobs with `await rlm.agent.list()` and `await rlm.shell.list()` before "
         "repeating anything."
     )
+    rerun = (
+        "Their output is what overflowed your context: re-running them unchanged will "
+        "overflow it again. If you need one, make it print far less (head, grep, a "
+        "count), or write its output to a file and read only the part you need."
+    )
     room = []
     if fixed is not None:
         room.append(
@@ -778,6 +822,7 @@ def limit_notice(
         + "\n\nRolled back:\n"
         + "\n".join(lines)
         + "\n\n"
+        + (rerun + "\n\n" if lines else "")
         + ("\n".join(room) + "\n\n" if room else "")
         + action
     )
