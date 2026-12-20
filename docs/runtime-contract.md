@@ -59,10 +59,7 @@ The only process environment variable is `RLM_HOME` (default `~/.rlm`): the root
 | `summarize_at_tokens` | null | Compaction threshold; null derives it from the provider's advertised context window |
 | `summary_budget_tokens` | 24,576 | Room a summary reply gets, reasoning included, capped at half a known window; a summary request that would leave less is trimmed first |
 | `max_compactions` | null | Compactions per session |
-| `max_compaction_attempts` | 5 | Summary attempts within one compaction, and rollup calls per compaction. Training mode uses one |
-| `compaction_fanout` | 5 | Blocks of one tier merged into one block of the next ([Rollups](context.md#rollups)) |
-| `compaction_tail_tokens` | 12,000 | Newest messages kept verbatim after a compaction, capped at a quarter of the threshold; 0 keeps none ([The verbatim tail](context.md#the-verbatim-tail)) |
-| `compaction_prompt_tokens` | 4,000 | Largest current prompt kept verbatim after a compaction; 0 never keeps it ([The pinned prompt](context.md#the-pinned-prompt)) |
+| `max_compaction_attempts` | 5 | Summary attempts within one compaction. Training mode uses one |
 | `allow_git` | false | Lift the guard that refuses Git commands reaching beyond the current branch (other refs, branch and tag listings, `clone`, `fetch`, `pull`) |
 | `vision` | false | The model reads images: images a tool call shows (`attach_image(path, ...)`, image display output, MCP image blocks; up to 10 MiB of image file bytes in total per tool call) are sent as image parts in the tool response with its original tool call ID. Off, the result keeps a text pointer per image, naming an attached image's file |
 | `network_guidance` | true | Keep the prompt guidance that assumes outbound network access: installing extra kernel packages, and the online-solutions clause of the Git guard. Set it to false on a box with no network |
@@ -79,7 +76,7 @@ With `training_mode` enabled, an empty reply with a normal stop and no tool call
 
 The guide distinguishes Python state from supervisor-owned resources and explains waiting, completion, history, jobs and subscriptions. Delegation guidance appears only when IPython and recursion are both available.
 
-`prompt_overrides` replaces named runtime texts for every engine in the tree. The names are the keys of `rlm.prompt.DEFAULT_PROMPTS`: the system prompt's `task` line and the `repl_doctrine` and `delegation_doctrine` paragraphs; the reference sections they sit in (`runtime_reference`, `delegation_reference`, `history`, `harness_api`); and the compaction texts `checkpoint`, `rollup` and `staircase_framing`. Unknown names and empty texts are rejected, as is a text that drops a marker the runtime fills in (`<repl_doctrine>` inside `runtime_reference`, `<delegation_doctrine>` inside `delegation_reference`). `system_prompt_path` still replaces the task role entirely. The `session/close` snapshot lists the overridden names under `limits.prompt_overrides`. [Prompt optimization](prompt-optimization.md) searches for better texts.
+`prompt_overrides` replaces named runtime texts for every engine in the tree. The names are the keys of `rlm.prompt.DEFAULT_PROMPTS`: the system prompt's `task` line and the `repl_doctrine` and `delegation_doctrine` paragraphs; the reference sections they sit in (`runtime_reference`, `delegation_reference`, `history`, `harness_api`); and the compaction text `checkpoint`. Unknown names and empty texts are rejected, as is a text that drops a marker the runtime fills in (`<repl_doctrine>` inside `runtime_reference`, `<delegation_doctrine>` inside `delegation_reference`). `system_prompt_path` still replaces the task role entirely. The `session/close` snapshot lists the overridden names under `limits.prompt_overrides`. [Prompt optimization](prompt-optimization.md) searches for better texts.
 
 ## Steering
 
@@ -115,8 +112,8 @@ Each call also carries a private `X-ACP-Model-Request-ID`. Responses publish spa
 | `subagent_call` | A spawn |
 | `subagent_return` | The parent retrieving a child's result |
 | `agent_message` | A delivered instruction, or an inbox event the agent explicitly read; an unread count alone creates none |
-| `compaction` | A compaction call, sourced from the branch summary |
-| `compaction_attempt` | Each summary or rollup call of a compaction, from the request that triggered it |
+| `compaction` | A compaction call |
+| `compaction_attempt` | A summary attempt branching from the agent's work |
 | `format_violation` | The terminal unusable summary; retained for zero-reward training |
 
 `X-ACP-Agent-Session-ID`, also on every call, names the calling agent's session in the tree: the root's is the ACP session, each sub-agent's its own. A session-affinity router can key on it to keep each agent's growing prefix on one engine without pinning a whole tree, whose agents run concurrently, to that engine.

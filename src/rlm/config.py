@@ -73,7 +73,7 @@ class HarnessConfig(_ConfigModel):
     ``$RLM_HOME/skills``, whose packages go on the kernel's sys.path at start."""
     record_episodes: bool = False
     """Write one ``episode`` entry per root session into the global store at close:
-    the task, the coarsest compaction blocks, the outcome and the session directory.
+    the task, the last compaction summary, the outcome and the session directory.
     Requires ``global_dir``. Off by default because a global store shared across RL
     rollouts would let one rollout read another's outcome."""
 
@@ -123,18 +123,6 @@ class ExecutionPolicy(_ConfigModel):
     still bounds the session."""
     max_compaction_attempts: int = Field(default=5, gt=0)
     """Summary-generation attempts within one compaction cycle. Training mode uses one."""
-    compaction_fanout: int = Field(default=5, ge=2)
-    """Blocks per rollup in the compaction staircase: each compaction adds a tier-1 block
-    (the branch summary) and every ``fanout`` consecutive blocks of one tier merge into
-    one block of the next, so tier k covers fanout^(k-1) branches."""
-    compaction_tail_tokens: int = Field(default=12_000, ge=0)
-    """Estimated tokens of the most recent messages kept verbatim after the staircase
-    when a window is compacted, capped at a quarter of the compaction threshold. 0
-    keeps none: the compacted window ends with the staircase."""
-    compaction_prompt_tokens: int = Field(default=4_000, ge=0)
-    """Estimated-token cap for keeping the current prompt verbatim in a compacted
-    window, ahead of the staircase. A larger prompt is referenced by ledger index in
-    the staircase message instead; 0 never keeps it."""
     max_concurrent_subagents: int = Field(default=4, gt=0)
     """Concurrent inference calls across the tree, including root and compaction calls.
     Queued calls prioritize shallower agents, FIFO within each depth. Tools run freely.

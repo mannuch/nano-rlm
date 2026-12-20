@@ -16,7 +16,7 @@ from tasks import Task
 RECORD_CHARS = 2_400
 """Cap per reflective record; GEPA concatenates a whole minibatch into one prompt."""
 
-COMPACTION_COMPONENTS = {"checkpoint", "rollup", "staircase_framing"}
+COMPACTION_COMPONENTS = {"checkpoint"}
 
 
 def _clip(text: str, limit: int = RECORD_CHARS) -> str:
@@ -190,8 +190,6 @@ class NanoRlmAdapter:
     ) -> dict[str, Any] | None:
         if not rollout.compactions:
             return None
-        if component == "rollup" and not rollout.rolled_up:
-            return None
         post = [r for r in rollout.results if r.after_compaction]
         missed = [
             f"Q{i + 1} [{r.kind}] expected {r.expected!r}, got {r.answer!r}"
@@ -210,64 +208,36 @@ class NanoRlmAdapter:
             else "no earlier cells were repeated after compaction"
         )
         first = rollout.compactions[0]
-        if component == "checkpoint":
-            branch_cells = [c for c in rollout.cells if c.index < first.message_index]
-            branch = "\n".join(
-                f"- {_clip(c.code, 160)!r} -> {_clip(c.output, 120)!r}"
-                for c in branch_cells
-            )
-            answered = [
-                f"Q{i + 1}: {r.answer!r}"
-                for i, r in enumerate(rollout.results)
-                if not r.after_compaction and r.answer is not None
-            ]
-            carried = [
-                a for a in answered if a.split(": ", 1)[1].strip("'\"") in first.summary
-            ]
-            return {
-                "Inputs": _clip(
-                    f"Branch that was summarized ({len(branch_cells)} cells; "
-                    f"answers so far: {', '.join(answered) or 'none'}):\n{branch}"
-                ),
-                "Generated Outputs": _clip(f"{first.header}\n{first.summary}"),
-                "Feedback": _clip(
-                    f"{post_line}; {dup_line}. Summary is {len(first.summary)} characters; "
-                    f"{len(carried)}/{len(answered)} earlier answers appear verbatim in it. "
-                    f"Tail kept verbatim: {first.tail_messages} messages; current prompt pinned: {first.pinned}. "
-                    f"Session score {rollout.score:.2f}."
-                ),
-            }
-        if component == "rollup":
-            sealed = next(c for c in rollout.compactions if c.rollups)
-            rollup = sealed.rollups[0]
-            children = "\n\n".join(rollup["children"])
-            return {
-                "Inputs": _clip(f"Child summaries merged:\n{children}"),
-                "Generated Outputs": _clip(f"{rollup['header']}\n{rollup['text']}"),
-                "Feedback": _clip(
-                    f"Rollup is {len(rollup['text'])} characters versus "
-                    f"{max(len(c) for c in rollup['children'])} for the longest child. "
-                    f"{post_line}; {dup_line}. Session score {rollout.score:.2f}."
-                ),
-            }
-        after = [c for c in rollout.cells if c.after_compaction][:4]
+        branch_cells = [c for c in rollout.cells if c.index < first.message_index]
+        branch = "\n".join(
+            f"- {_clip(c.code, 160)!r} -> {_clip(c.output, 120)!r}"
+            for c in branch_cells
+        )
+        answered = [
+            f"Q{i + 1}: {r.answer!r}"
+            for i, r in enumerate(rollout.results)
+            if not r.after_compaction and r.answer is not None
+        ]
+        carried = [
+            a for a in answered if a.split(": ", 1)[1].strip("'\"") in first.summary
+        ]
         return {
             "Inputs": _clip(
-                f"Compaction message as the agent saw it:\n{first.staircase_message}"
+                f"Conversation that was summarized ({len(branch_cells)} cells; "
+                f"answers so far: {', '.join(answered) or 'none'}):\n{branch}"
             ),
-            "Generated Outputs": _clip(
-                "First cells after compaction:\n"
-                + "\n".join(f"- {_clip(c.code, 200)!r}" for c in after)
-            ),
+            "Generated Outputs": _clip(first.summary),
             "Feedback": _clip(
-                f"{post_line}; {dup_line}. Session score {rollout.score:.2f}."
+                f"{post_line}; {dup_line}. Summary is {len(first.summary)} characters; "
+                f"{len(carried)}/{len(answered)} earlier answers appear verbatim in it. "
+                f"Session score {rollout.score:.2f}."
             ),
         }
 
 
 class ExercisedComponentSelector:
     """Round-robin over the candidate's components, skipping any the minibatch did not
-    exercise (compaction texts when nothing compacted, rollup when none sealed)."""
+    exercise (the checkpoint text when nothing compacted)."""
 
     def __init__(self) -> None:
         self._next: dict[int, int] = {}
@@ -278,9 +248,7 @@ class ExercisedComponentSelector:
         exercised = {
             name
             for name in names
-            if name not in COMPACTION_COMPONENTS
-            or (name == "rollup" and any(r.rolled_up for r in rollouts))
-            or (name != "rollup" and any(r.compacted for r in rollouts))
+            if name not in COMPACTION_COMPONENTS or any(r.compacted for r in rollouts)
         }
         start = self._next.get(candidate_idx, 0)
         for offset in range(len(names)):

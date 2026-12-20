@@ -11,42 +11,20 @@ from openai import APIError, APIStatusError, AsyncOpenAI
 from rlm.tools.output import KEPT_PER_END, OutputSize
 
 CHECKPOINT_PROMPT = """Create a concise continuation summary for the current task.
-Summarize only the work since the most recent compaction block: everything after the last
-`<runtime_event kind="compaction">` message, or the whole conversation when there is none.
-Earlier history is already preserved above at decreasing resolution and must not be restated.
+Preserve what is needed to resume accurately:
+- The user's objective, exact requirements, constraints, and unresolved decisions.
+- Completed work, evidence/results, important paths or sources, and remaining next steps.
+- Ongoing orchestration: child names/IDs, assignments and pending follow-ups; Bash job IDs,
+  commands and last-known outcomes; subscriptions/targets; unread or retrieved events still
+  requiring action; output cursors and useful history message/window references.
+- Any interrupted or uncertain operation and side effects that must be inspected before retrying.
 
-Length and ordering matter: keep the summary well under 2500 characters and put the most
-critical, most recent information first, in this order:
-1. The current request, quoted or paraphrased exactly, with the output format, constraints
-   and exclusions it requires.
-2. The best answer so far, written in that final form, and what still needs checking before
-   it can be given. If the evidence already settles it, say so, so the next step is to
-   answer rather than to redo the work.
-3. Conclusions from the evidence (facts, paths, line numbers, counts), one line each, not
-   raw output or long listings. Note what was excluded and why.
-4. Earlier requests in this branch and the answers given, one line each.
-5. Working directory, environment quirks, and how the material is being inspected.
-6. Ongoing orchestration: child names/IDs, assignments and pending follow-ups; Bash job IDs,
-   commands and last-known outcomes; subscriptions/targets; unread or retrieved events still
-   requiring action; output cursors and useful history message/window references.
-7. Any interrupted or uncertain operation and side effects that must be inspected before retrying.
-
-Preserve the user's objective, exact requirements, constraints, and unresolved decisions.
-Include runnable commands, test filters, or concrete edits only when they save real work;
-prefer recording a command's result over the command itself.
+Include runnable commands, test filters, or concrete edits when relevant and known.
 Use only APIs/tools actually available; do not invent edits, results, resource IDs, or state.
 Distinguish last-observed state from assumptions: background work may progress during compaction.
 If resources are no longer needed, note that they can be cancelled; do not imply they were cancelled.
 
 Summarize from the existing conversation. Do not call tools. Reply with the summary as plain text."""
-
-ROLLUP_PROMPT = """The blocks below are consecutive summaries of your earlier work in this session,
-oldest first. Merge them into one summary about the length of a single block, in chronological
-order. Keep concrete outcomes, decisions, file paths, resource names and IDs, commands, evidence,
-and open items; drop narration and restated context. Do not call tools. Reply with the merged
-summary as plain text.
-
-"""
 
 CUT_REPLY_NOTE = (
     "\n\nYour last reply ran into the model's context window and was cut off mid-thought. "
@@ -63,39 +41,13 @@ REPL_NOTE = (
     "state before deciding whether to repeat work or wait."
 )
 
-STAIRCASE_FRAMING = (
-    "The earlier conversation was compacted. The blocks below preserve it oldest first at "
-    "decreasing resolution: each header names the ledger messages, context windows, and turns "
-    "the block covers, and a higher-tier block merges several earlier summaries. Compaction "
-    "does not finish or restart background work. Treat resource statuses as last-observed: "
-    "refresh metadata and inbox state with the available tools. Consult original history for "
-    "exact instructions or missing evidence, and do not duplicate work merely because its full "
-    "conversation is absent."
+SUMMARY_FRAMING = (
+    "The earlier conversation was compacted. The summary below preserves task progress, "
+    "constraints, and references for continuing. Compaction does not finish or restart "
+    "background work. Treat resource statuses as last-observed: refresh metadata and inbox "
+    "state with the available tools. Consult original history for exact instructions or "
+    "missing evidence, and do not duplicate work merely because its full conversation is absent."
 )
-
-
-PINNED_PROMPT_NOTE = "The current request precedes this message verbatim."
-
-
-def prompt_pointer_note(index: int) -> str:
-    return (
-        f"The current request is message {index} of the ledger, too large to keep in "
-        f"context verbatim: read it with `hist.messages[{index}]`."
-    )
-
-
-def drilldown_note(ledger_path: str) -> str:
-    return (
-        f"Full conversation history is available in {ledger_path}. "
-        "Use `from rlm import history; hist = await history()` to inspect `hist.blocks` "
-        "(every block record, in order), `hist.expand(hist.blocks[i])` or `hist.expand(i)` "
-        "(the messages that block summarizes), `hist.messages[a:b + 1]`, "
-        "`hist.windows[w].messages`, or `hist.user_messages()`. Search or read relevant "
-        "records with Python when a block "
-        "lacks context. The log includes failed attempts: prompt_rollback.prompt_id "
-        "identifies the user record whose attempt was rolled back."
-    )
-
 
 OVERSHOOT_TOKENS = 8_192
 """Room above the threshold for the turn and tool result that cross it, so a routine

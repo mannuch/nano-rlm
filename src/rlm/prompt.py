@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from collections.abc import Mapping
 
-from rlm.compaction import CHECKPOINT_PROMPT, ROLLUP_PROMPT, STAIRCASE_FRAMING
+from rlm.compaction import CHECKPOINT_PROMPT
 from rlm.harness import KINDS, HarnessView, format_entry, query_terms, score_entry
 
 if TYPE_CHECKING:
@@ -419,11 +419,9 @@ with role/content/tool fields. `hist.user_messages()` returns original user inpu
 from generated summaries and supervisor notices. `history(session_dir=path)` reads an
 explicit session; use `await child.history()` when available. Reload for fresh state.
 
-Compaction and rollback start new windows; earlier records remain addressable. Each
-compaction block names the message, window, and turn ranges it summarizes; `hist.blocks`
-lists every block and `hist.expand(i)` returns the messages block `i` summarizes. Full
-tool outputs and shortened context versions have separate indices. `hist.events` contains spawn and rollback records; prompt_rollback.prompt_id
-identifies a rolled-back user attempt.
+Compaction and rollback start new windows; earlier records remain addressable. Full tool
+outputs and shortened context versions have separate indices. `hist.events` contains spawn
+and rollback records; prompt_rollback.prompt_id identifies a rolled-back user attempt.
 History records what happened, not proof that side effects were undone. Recover exact
 instructions and evidence by searching/selectively printing records, not the entire ledger.
 """
@@ -487,8 +485,6 @@ DEFAULT_PROMPTS: dict[str, str] = {
     "history": HISTORY_PROMPT,
     "harness_api": HARNESS_API_PROMPT,
     "checkpoint": CHECKPOINT_PROMPT,
-    "rollup": ROLLUP_PROMPT,
-    "staircase_framing": STAIRCASE_FRAMING,
 }
 """Every prompt text a runtime contract may override, by name."""
 

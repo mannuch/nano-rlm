@@ -12,7 +12,6 @@ import logging
 import os
 import time
 import uuid
-from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -31,17 +30,15 @@ from rlm.provenance import agent_input, runtime_event
 from rlm.compaction import (
     CUT_REPLY_NOTE,
     TOOL_OUTPUT_MAX_BYTES,
-    PINNED_PROMPT_NOTE,
     CompactionFailed,
     CompactionFormatViolation,
     REPL_NOTE,
+    SUMMARY_FRAMING,
     compactable,
     default_threshold,
     discover_context_window,
-    drilldown_note,
     estimated_tokens,
     is_context_overflow,
-    prompt_pointer_note,
     trim_summary_input,
     truncate_tool_output,
 )
@@ -57,7 +54,7 @@ from rlm.harness import (
 )
 from rlm.harness_remote import BROKERED_ENV, REMOTE_ENV
 from rlm.skills_sync import WORKER_DIR_NAME
-from rlm.semantic import Compaction, SemanticEdgeTracker
+from rlm.semantic import SemanticEdgeTracker
 from rlm.mcp import MCPServer, validate_mcp_servers
 from rlm.prompt import (
     NEW_SKILLS_LOAD_HINT,
@@ -68,7 +65,6 @@ from rlm.prompt import (
     resolve_prompts,
 )
 from rlm.session import Session
-from rlm.staircase import Block, Staircase, select_tail
 from rlm.skills import enable_builtin_skills
 from rlm.supervisor import SessionTreeSupervisor
 from rlm.tools import (
@@ -143,18 +139,6 @@ def _new_tokens(response, usage: TokenUsage) -> int:
     details = getattr(getattr(response, "usage", None), "prompt_tokens_details", None)
     cached = getattr(details, "cached_tokens", 0) or 0
     return max(usage.prompt_tokens - cached, 0) + usage.completion_tokens
-
-
-def _side_reply_text(response: Any) -> str:
-    """The usable text of a compaction side reply. Only a complete, tool-free reply's
-    final text counts: a reply that lives entirely in the reasoning channel is empty
-    and gets resampled like any other empty one."""
-    choice = response.choices[0]
-    message = choice.message
-    text = (message.content or "").strip()
-    if choice.finish_reason == "stop" and not message.tool_calls:
-        return text
-    return ""
 
 
 def _last_assistant_text(messages: list[dict]) -> str:
@@ -274,9 +258,6 @@ class RLMEngine:
         self.max_compaction_attempts = (
             1 if self.training_mode else config.policy.max_compaction_attempts
         )
-        self._staircase = Staircase(config.policy.compaction_fanout)
-        self.compaction_tail_tokens = config.policy.compaction_tail_tokens
-        self.compaction_prompt_tokens = config.policy.compaction_prompt_tokens
         self.system_prompt_path = config.system_prompt_path
         self.append_to_system_prompt = config.resolved_append_to_system_prompt
         self.prompts = resolve_prompts(config.prompt_overrides)
@@ -333,7 +314,6 @@ class RLMEngine:
         definition a state with a full reserve of room, so a checkpoint over it fits."""
         self._compacted = False
         self._last_call_id: str | None = None
-        self._last_request_id: str | None = None
 
         # Metrics
         self._metrics = RLMMetrics()
@@ -356,15 +336,9 @@ class RLMEngine:
         self._known_skills: frozenset[str] = frozenset()
         self._new_skill_lines: list[str] = []
 
-        # Where the current branch (the context since the last compaction) begins:
-        # its first turn, ledger message index, and context window. A compaction
-        # closes the branch into a staircase block covering these ranges.
+        # Turn index (0-based) at the start of the current branch. Used to
+        # report "turns since last compaction" when a compaction fires.
         self._branch_start_turn: int = 0
-        self._branch_first_index: int = 0
-        self._branch_first_window: int = 0
-        # The latest prompt (ledger index and message), kept verbatim across
-        # compaction so the task never has to be reconstructed from a summary.
-        self._pinned_prompt: tuple[int, dict] | None = None
         # The first line of every prompt, for the episode written at close.
         self._prompt_lines: list[str] = []
         self._started_at = time.time()
@@ -526,9 +500,6 @@ class RLMEngine:
         messages_before = self.session.messages
         last_good_before = self._last_good
         branch_start_before = self._branch_start_turn
-        branch_first_before = (self._branch_first_index, self._branch_first_window)
-        staircase_before = self._staircase.snapshot()
-        pinned_before = self._pinned_prompt
         skills_before = (self._known_skills, list(self._new_skill_lines))
         compacted_before = self._compacted
         semantic_edges_before = self._semantic_edges.checkpoint(self._invocation_id)
@@ -562,8 +533,6 @@ class RLMEngine:
                 },
                 in_context=True,
             )
-            if message_type != "supervisor_notification":
-                self._pinned_prompt = (self.session.message_count - 1, message)
             self._last_good = len(self.session.messages)
             result = await self._run_loop()
         except BaseException as exc:
@@ -598,11 +567,6 @@ class RLMEngine:
                 )
                 self._compacted = compacted_before
                 self._branch_start_turn = branch_start_before
-                self._branch_first_index, self._branch_first_window = (
-                    branch_first_before
-                )
-                self._staircase.restore(staircase_before)
-                self._pinned_prompt = pinned_before
                 self._known_skills, self._new_skill_lines = skills_before
                 self._semantic_edges.restore(self._invocation_id, semantic_edges_before)
                 self._turn = turn_before
@@ -762,8 +726,6 @@ class RLMEngine:
 
             self._install_system_prompt(prompt)
             self._last_good = len(self.session.messages)
-            self._branch_first_index = self.session.message_count
-            self._branch_first_window = self.session.window
             self._started = True
         except BaseException:
             self._repl.shutdown()
@@ -1331,7 +1293,7 @@ class RLMEngine:
 
     def _record_episode(self) -> None:
         """Write this root session's episode into the global harness store: every
-        prompt's first line, the coarsest compaction blocks, the outcome and where the
+        prompt's first line, the latest compaction summary, the outcome and where the
         ledger is. The engine
         only ever inserts (keyed by session id, so a second close rewrites the same
         entry); nothing inside a session removes episodes. A write failure is logged
@@ -1345,7 +1307,6 @@ class RLMEngine:
             or not self._prompt_lines
         ):
             return
-        blocks = self._staircase.segments()
         stop_reason = self._metrics.stop_reason or "closed"
         answer = self._last_answer if self._has_result else ""
         prompts = self._prompt_lines
@@ -1356,7 +1317,7 @@ class RLMEngine:
             f"Prompts ({len(prompts)}):\n"
             + "\n".join(listed)
             + "\n\n"
-            + (self._staircase.render() or "(no compaction)")
+            + (self._last_handoff_summary or "(no compaction)")
             + f"\n\nOutcome ({stop_reason}): "
             + (answer[:1000] or "(no answer)")
         )
@@ -1377,7 +1338,6 @@ class RLMEngine:
                     "prompt_tokens": self._total_usage.prompt_tokens,
                     "completion_tokens": self._total_usage.completion_tokens,
                     "cwd": self.cwd,
-                    "blocks": [block.to_record() for block in blocks],
                     "started_at": self._started_at,
                     "ended_at": time.time(),
                 },
@@ -1483,14 +1443,9 @@ class RLMEngine:
         *,
         checkpoint: bool = False,
         compaction_id: str | None = None,
-        rollup: bool = False,
     ) -> tuple[Any, TokenUsage]:
-        """One model request. ``checkpoint`` marks a side call (compaction summary or
-        rollup): it spends tokens but is not a work turn."""
         request_id = self._semantic_edges.start_request(
-            self._invocation_id,
-            compaction_id=compaction_id,
-            rollup=rollup,
+            self._invocation_id, compaction_id=compaction_id
         )
         request: dict = {
             "model": self.model,
@@ -1510,7 +1465,6 @@ class RLMEngine:
             self._semantic_edges.fail_request(request_id)
             raise
         self._semantic_edges.finish_request(request_id)
-        self._last_request_id = request_id
         usage = extract_usage(response)
         self._total_usage.prompt_tokens += usage.prompt_tokens
         self._total_usage.completion_tokens += usage.completion_tokens
@@ -1637,58 +1591,30 @@ class RLMEngine:
         context_tokens: int | None = None,
         cut_reply: bool = False,
     ) -> None:
-        """Close the current branch into a staircase block and replace the session
-        context with the staircase.
+        """Ask the model for a handoff summary and replace the session context.
 
-        The branch summary is a checkpoint call over the live context; its block is
-        appended to the staircase and any tier that just filled is rolled up by side
-        calls. The new window is ``[system, prompt, user(framing + staircase), *tail]``:
-        the current prompt (when it fits ``compaction_prompt_tokens``) and the most
-        recent messages that fit ``compaction_tail_tokens`` stay verbatim, keeping their
-        ledger indices, and the IPython kernel is preserved. Side calls are housekeeping, not work turns: they do
-        not count toward ``max_total_turns``, while their tokens land in
-        ``_total_usage`` and count toward token budgets. Every committed side request
-        remains represented in the semantic graph.
+        Installs the session context as ``[system, user(framing +
+        summary)]`` while preserving the IPython kernel. A summary attempt is
+        housekeeping, not a work turn: it does not count toward ``max_total_turns``.
+        Its tokens still land in ``_total_usage`` for cost accounting and count
+        toward token budgets. Every committed attempt remains represented in the
+        semantic graph.
 
         The summary request is trimmed up front so the summary keeps
         ``summary_budget_tokens`` of the context window; ``context_tokens`` measures
         ``messages`` as a prompt. ``cut_reply`` marks a conversation whose last reply ran
-        into the window, which the summary is asked to pick up from; that compaction
-        keeps no verbatim tail, so the new window never ends on the cut reply.
+        into the window, which the summary is asked to pick up from.
 
         Forwarding active tool schemas preserves vLLM's system-message tool block
         and prime-rl's trajectory extension property across compaction.
-        ``tool_choice="none"`` forbids tool calls in side responses.
+        ``tool_choice="none"`` forbids tool calls in the summary response.
         """
-        indices = self.session.context_indices
-        tail_start = (
-            len(messages)
-            if cut_reply
-            else select_tail(
-                messages, indices, self._branch_first_index, self._tail_budget()
-            )
-        )
-        tail = messages[tail_start:]
-        pinned = self._pinned_for_window(indices[tail_start:])
-        dropped_chars = _count_messages_chars(messages[1:tail_start])
-        if pinned is not None and pinned[0] in indices[:tail_start]:
-            dropped_chars -= _count_messages_chars([pinned[1]])
+        dropped_chars = _count_messages_chars(messages[1:])
         turns_since_last = turn + 1 - self._branch_start_turn
 
         checkpoint_prompt = self.prompts["checkpoint"]
         if cut_reply:
             checkpoint_prompt += CUT_REPLY_NOTE
-        if pinned is not None:
-            checkpoint_prompt += (
-                "\n\nThe current request remains in context verbatim after compaction:"
-                " do not restate it."
-            )
-        if tail:
-            checkpoint_prompt += (
-                f"\n\nThe last {len(tail)} messages of the conversation remain in context "
-                "verbatim after compaction: cover what precedes them and how the current "
-                "state came to be."
-            )
         if self._repl is not None:
             checkpoint_prompt += REPL_NOTE
         if self._prompt_kernel_notices:
@@ -1703,30 +1629,82 @@ class RLMEngine:
             )
         compaction = self._semantic_edges.begin_compaction(self._invocation_id)
         try:
-            summary_text, usage = await self._branch_summary(
-                messages,
-                checkpoint_prompt,
-                compaction,
-                context_tokens=context_tokens,
-                cut_reply=cut_reply,
+            # Only the summary request is shortened; the live context and ledger
+            # remain intact until a complete summary succeeds.
+            base = self._fit_summary_input(messages, checkpoint_prompt, context_tokens)
+            # A cut reply must survive every attempt, including overflow recovery.
+            snapshot: list[dict] | None = (
+                None if cut_reply else messages[: self._last_good]
             )
-            block = Block(
-                tier=1,
-                branches=(
-                    self._staircase.branch_count,
-                    self._staircase.branch_count + 1,
-                ),
-                messages=(
-                    self._branch_first_index,
-                    indices[tail_start] - 1 if tail else self.session.message_count - 1,
-                ),
-                windows=(self._branch_first_window, self.session.window),
-                turns=(self._branch_start_turn, turn),
-                summary=summary_text,
-                request_id=self._last_request_id,
-            )
-            self._staircase.add_branch(block)
-            rollups = await self._seal_rollups(compaction)
+            summary_text = ""
+            for attempt in range(self.max_compaction_attempts):
+                last_attempt = attempt + 1 == self.max_compaction_attempts
+                checkpoint = [
+                    *base,
+                    {"role": "user", "content": checkpoint_prompt},
+                ]
+                try:
+                    response, usage = await self._call_model(
+                        checkpoint,
+                        checkpoint=True,
+                        compaction_id=compaction.compaction_id,
+                    )
+                except APIStatusError as e:
+                    if not is_context_overflow(e):
+                        raise
+                    if not last_attempt:
+                        base, snapshot = self._shorter_summary_input(
+                            base,
+                            snapshot,
+                            prompt_tokens=None,
+                            remove_tokens=self._summary_budget,
+                        )
+                    continue
+                choice = response.choices[0]
+                message = choice.message
+                # Reasoning never enters the summary: only the reply's final text
+                # counts, so a reply that lives entirely in the reasoning channel
+                # is resampled like an empty one.
+                text = (message.content or "").strip()
+                if choice.finish_reason == "stop" and not message.tool_calls and text:
+                    summary_text = text
+                    break
+                if last_attempt:
+                    raise CompactionFormatViolation(
+                        f"no usable summary after {self.max_compaction_attempts} attempts"
+                    )
+                self._semantic_edges.release_summary_request(compaction.compaction_id)
+                if self._ran_into_window(choice.finish_reason, usage):
+                    # The summary needed more room than it had: give it another budget.
+                    base, snapshot = self._shorter_summary_input(
+                        base,
+                        snapshot,
+                        prompt_tokens=usage.prompt_tokens,
+                        remove_tokens=max(
+                            usage.prompt_tokens
+                            + 2 * self._summary_budget
+                            - self.context_window,
+                            1024,
+                        ),
+                    )
+                elif (
+                    self.context_window is None
+                    and choice.finish_reason == "length"
+                    and (
+                        self.summarize_at_tokens is None
+                        or usage.prompt_tokens >= self.summarize_at_tokens
+                    )
+                ):
+                    base, snapshot = self._shorter_summary_input(
+                        base,
+                        snapshot,
+                        prompt_tokens=usage.prompt_tokens,
+                        remove_tokens=self._summary_budget,
+                    )
+            if not summary_text:
+                raise CompactionFailed(
+                    f"no usable summary after {self.max_compaction_attempts} attempts"
+                )
         except BaseException as exc:
             self._semantic_edges.finish_compaction(
                 compaction.compaction_id,
@@ -1740,32 +1718,23 @@ class RLMEngine:
 
         system_msg = messages[0]
         self._last_handoff_summary = summary_text
-        framing = self.prompts["staircase_framing"]
-        if pinned is not None:
-            framing += " " + PINNED_PROMPT_NOTE
-        elif (
-            self._pinned_prompt is not None
-            and self._pinned_prompt[0] not in indices[tail_start:]
-        ):
-            framing += " " + prompt_pointer_note(self._pinned_prompt[0])
+        compacted_user_content = (
+            SUMMARY_FRAMING
+            + "\n\n"
+            + summary_text
+            + "\n\nFull conversation history is available in "
+            + str(Path(self._kernel_session_dir()) / "messages.jsonl")
+            + ". Use `from rlm import history; h = await history()` to inspect "
+            "`h.windows[w].messages[i]`, `h.messages[i]`, or `h.user_messages()`. "
+            "Search or read relevant records with Python when the summary lacks context. The log includes failed attempts: prompt_rollback.prompt_id "
+            "identifies the user record whose attempt was rolled back."
+        )
         compaction_message, provenance = runtime_event(
-            "compaction",
-            framing
-            + "\n\n"
-            + self._staircase.render()
-            + "\n\n"
-            + drilldown_note(str(Path(self._kernel_session_dir()) / "messages.jsonl")),
+            "compaction", compacted_user_content
         )
-        summary_index = self.session.log(
-            {"type": "context_message", "message": compaction_message}
-        )
-        seed = [system_msg, compaction_message, *tail]
-        seed_indices = [indices[0], summary_index, *indices[tail_start:]]
-        if pinned is not None:
-            seed[1:1] = [pinned[1]]
-            seed_indices[1:1] = [pinned[0]]
         window = self.session.replace_context(
-            seed, reason="compaction", indices=seed_indices
+            [system_msg, compaction_message],
+            reason="compaction",
         )
         self._last_good = len(self.session.messages)
         self._compacted = True
@@ -1777,13 +1746,9 @@ class RLMEngine:
                 "type": "compaction",
                 "turn": turn,
                 "summary": summary_text,
-                "block": block.to_record(),
-                "rollups_sealed": [list(rollup.key) for rollup in rollups],
-                "tail_message_indices": list(indices[tail_start:]),
                 "provenance": provenance,
                 "window": window,
-                "summary_message_index": summary_index,
-                "pinned_prompt_index": pinned[0] if pinned is not None else None,
+                "summary_message_index": self.session.context_indices[-1],
                 "summary_chars": len(summary_text),
                 "dropped_chars": dropped_chars,
                 "turns_since_last_compaction": turns_since_last,
@@ -1803,187 +1768,7 @@ class RLMEngine:
             )
         )
         self._branch_start_turn = turn + 1
-        # The kept tail opens the next branch, so block ranges stay gapless.
-        self._branch_first_index = (
-            indices[tail_start] if tail else self.session.message_count
-        )
-        self._branch_first_window = window
         self._metrics.turns_since_last_compaction = 0
-
-    def _pinned_for_window(
-        self, tail_indices: Sequence[int]
-    ) -> tuple[int, dict] | None:
-        """The prompt to re-attach ahead of the staircase: the latest one, unless it
-        is already in the kept tail or exceeds ``compaction_prompt_tokens``."""
-        pinned = self._pinned_prompt
-        if pinned is None or pinned[0] in tail_indices:
-            return None
-        if estimated_tokens(json.dumps(pinned[1])) > self.compaction_prompt_tokens:
-            return None
-        return pinned
-
-    def _tail_budget(self) -> int:
-        if self.summarize_at_tokens is None:
-            return self.compaction_tail_tokens
-        return min(self.compaction_tail_tokens, self.summarize_at_tokens // 4)
-
-    async def _branch_summary(
-        self,
-        messages: list[dict],
-        checkpoint_prompt: str,
-        compaction: Compaction,
-        *,
-        context_tokens: int | None,
-        cut_reply: bool,
-    ) -> tuple[str, TokenUsage]:
-        """The handoff summary of the current branch, from the live context."""
-        # Only the summary request is shortened; the live context and ledger
-        # remain intact until a complete summary succeeds. An incomplete, empty, or
-        # tool-calling reply is resampled. Reasoning is never part of the summary.
-        base = self._fit_summary_input(messages, checkpoint_prompt, context_tokens)
-        # A cut reply must survive every attempt, including overflow recovery.
-        snapshot: list[dict] | None = None if cut_reply else messages[: self._last_good]
-        for attempt in range(self.max_compaction_attempts):
-            last_attempt = attempt + 1 == self.max_compaction_attempts
-            checkpoint = [
-                *base,
-                {"role": "user", "content": checkpoint_prompt},
-            ]
-            try:
-                response, usage = await self._call_model(
-                    checkpoint,
-                    checkpoint=True,
-                    compaction_id=compaction.compaction_id,
-                )
-            except APIStatusError as e:
-                if not is_context_overflow(e):
-                    raise
-                if not last_attempt:
-                    base, snapshot = self._shorter_summary_input(
-                        base,
-                        snapshot,
-                        prompt_tokens=None,
-                        remove_tokens=self._summary_budget,
-                    )
-                continue
-            text = _side_reply_text(response)
-            if text:
-                return text, usage
-            if last_attempt:
-                raise CompactionFormatViolation(
-                    f"no usable summary after {self.max_compaction_attempts} attempts"
-                )
-            self._semantic_edges.release_summary_request(compaction.compaction_id)
-            finish_reason = response.choices[0].finish_reason
-            if self._ran_into_window(finish_reason, usage):
-                # The summary needed more room than it had: give it another budget.
-                base, snapshot = self._shorter_summary_input(
-                    base,
-                    snapshot,
-                    prompt_tokens=usage.prompt_tokens,
-                    remove_tokens=max(
-                        usage.prompt_tokens
-                        + 2 * self._summary_budget
-                        - self.context_window,
-                        1024,
-                    ),
-                )
-            elif (
-                self.context_window is None
-                and finish_reason == "length"
-                and (
-                    self.summarize_at_tokens is None
-                    or usage.prompt_tokens >= self.summarize_at_tokens
-                )
-            ):
-                base, snapshot = self._shorter_summary_input(
-                    base,
-                    snapshot,
-                    prompt_tokens=usage.prompt_tokens,
-                    remove_tokens=self._summary_budget,
-                )
-        raise CompactionFailed(
-            f"no usable summary after {self.max_compaction_attempts} attempts"
-        )
-
-    async def _seal_rollups(self, compaction: Compaction) -> list[Block]:
-        """Roll up every tier the staircase can seal, finest first, and return the
-        sealed blocks.
-
-        One compaction spends at most ``max_compaction_attempts`` rollup calls in
-        total: the usual cycle needs none or one, so the budget only binds when
-        earlier rollups keep failing. A rollup that yields no usable reply, or does
-        not fit the budget, is skipped: the staircase shows its children instead and
-        the next compaction retries it.
-        """
-        sealed: list[Block] = []
-        skipped: set[tuple[int, int, int]] = set()
-        calls_left = self.max_compaction_attempts
-        while pending := [
-            key for key in self._staircase.unsealed() if key not in skipped
-        ]:
-            for key in pending:
-                if calls_left == 0:
-                    return sealed
-                tier, start, end = key
-                children = self._staircase.children(tier, start, end)
-                request = [
-                    self.session.messages[0],
-                    {
-                        "role": "user",
-                        "content": self.prompts["rollup"]
-                        + "\n\n".join(
-                            f"{child.header()}\n{child.summary}" for child in children
-                        ),
-                    },
-                ]
-                text = ""
-                while calls_left > 0:
-                    calls_left -= 1
-                    try:
-                        response, usage = await self._call_model(
-                            request,
-                            checkpoint=True,
-                            compaction_id=compaction.compaction_id,
-                            rollup=True,
-                        )
-                    except APIStatusError:
-                        logger.warning(
-                            "rlm: tier %d rollup of branches %d-%d skipped",
-                            tier,
-                            start,
-                            end - 1,
-                            exc_info=True,
-                        )
-                        break
-                    text = _side_reply_text(response)
-                    if text:
-                        break
-                if not text:
-                    skipped.add(key)
-                    continue
-                block = Block(
-                    tier=tier,
-                    branches=(start, end),
-                    messages=(children[0].messages[0], children[-1].messages[1]),
-                    windows=(children[0].windows[0], children[-1].windows[1]),
-                    turns=(children[0].turns[0], children[-1].turns[1]),
-                    summary=text,
-                    request_id=self._last_request_id,
-                )
-                self._staircase.seal(block)
-                self.session.log(
-                    {
-                        "type": "rollup",
-                        **block.to_record(),
-                        "usage": {
-                            "prompt_tokens": usage.prompt_tokens,
-                            "completion_tokens": usage.completion_tokens,
-                        },
-                    }
-                )
-                sealed.append(block)
-        return sealed
 
     def execution_snapshot(self) -> dict:
         """Return a credential-free snapshot of cumulative execution state."""
@@ -2033,9 +1818,6 @@ class RLMEngine:
                 "summary_budget_tokens": self.summary_budget_tokens,
                 "max_compactions": self.runtime_config.policy.max_compactions,
                 "max_compaction_attempts": self.max_compaction_attempts,
-                "compaction_fanout": self._staircase.fanout,
-                "compaction_tail_tokens": self.compaction_tail_tokens,
-                "compaction_prompt_tokens": self.compaction_prompt_tokens,
                 "allow_git": self.runtime_config.policy.allow_git,
                 "network_guidance": self.runtime_config.policy.network_guidance,
                 "harness_enabled": self.harness_config.enabled,

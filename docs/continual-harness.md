@@ -212,18 +212,18 @@ any model call:
   time, so episodes list chronologically within the kind and a month or day is a
   searchable term.
 - `content`: `Prompts (n):` with the first line of every prompt (the first ten listed,
-  the rest counted), then the compaction staircase as it stood at close (the coarsest
-  blocks, or `(no compaction)` for a session that fit one window), then
+  the rest counted), then the last prompt's latest compaction summary (or
+  `(no compaction)` when it did not compact), then
   `Outcome (<stop_reason>): <answer>` for the last prompt.
 - `metadata`: `session_dir`, `session_id`, `stop_reason`, every prompt line under
-  `prompts`, `turns`, token totals, `cwd`, the block records, and start/end times.
+  `prompts`, `turns`, token totals, `cwd`, and start/end times.
 
 The entry is keyed by session id, so closing twice rewrites the same record. The system
 prompt lists episodes like any other kind, ranked against the task text when there are more
 than `max_prompt_entries_per_kind`; from the kernel, `h.list("episode")` lists them,
 `h.search(query, kind="episode")` ranks them (an empty query returns the newest), and
-`history(session_dir=h.get("episode", id).metadata["session_dir"])` opens its ledger for
-`.blocks` / `.expand(i)`. Each session also logs an `episode` record naming what it
+`history(session_dir=h.get("episode", id).metadata["session_dir"])` opens its ledger.
+Each session also logs an `episode` record naming what it
 published.
 
 Episodes are engine-owned: `create`/`update`/`delete` of that kind raise `PermissionError`

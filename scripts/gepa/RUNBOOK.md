@@ -64,10 +64,10 @@ disown
 `nohup` ignores SIGHUP only; detaching stdin and `disown` keep a stray Ctrl-C or a
 closing terminal from reaching the process.
 
-Defaults this accepts: `--summarize-at 10000`, `--tail 1000`, `--max-depth 1`,
+Defaults this accepts: `--summarize-at 10000`, `--max-depth 1`,
 `--delegation-prompt` (sessions run with `policy.delegation_prompt`; that text stays
 fixed), `--timeout 900` per question, and the first-run components (`task`, `repl_doctrine`,
-`delegation_doctrine`, `checkpoint`, `rollup`, `staircase_framing`; `--components`
+`delegation_doctrine`, `checkpoint`; `--components`
 selects others, including the reference texts).
 
 Wall time: each metric call is one rollout, so a 300-call budget is 300 rollouts; at

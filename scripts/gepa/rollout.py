@@ -1,7 +1,7 @@
 """One nano-rlm session per (candidate, task): run it, score it, digest its ledger.
 
 The digest is what the reflection LM later reads, so it records what each prompt text
-was responsible for: the cells the agent ran, every compaction block and rollup, cells
+was responsible for: the cells the agent ran, every compaction summary, cells
 repeated after a compaction, and the outcome of each ``api`` question's ledger check.
 """
 
@@ -42,8 +42,6 @@ class RolloutSettings:
     api_key: str
     base_url: str | None = None
     summarize_at_tokens: int = 10_000
-    compaction_tail_tokens: int = 1_000
-    compaction_fanout: int = 2
     max_depth: int = 1
     delegation_prompt: bool = True
     """Append the runtime's delegation guidance; it is fixed text, not a candidate."""
@@ -65,14 +63,8 @@ class Cell:
 @dataclass
 class Compaction:
     message_index: int
-    """Index of the staircase message in the ledger."""
-    header: str
+    """Index of the compaction message in the ledger."""
     summary: str
-    tail_messages: int
-    pinned: bool
-    rollups: list[dict[str, Any]] = field(default_factory=list)
-    """Each sealed rollup: its header, text, and the child summaries it merged."""
-    staircase_message: str = ""
 
 
 @dataclass
@@ -114,10 +106,6 @@ class Rollout:
     def compacted(self) -> bool:
         return bool(self.compactions)
 
-    @property
-    def rolled_up(self) -> bool:
-        return any(c.rollups for c in self.compactions)
-
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -133,8 +121,6 @@ def _config(candidate: dict[str, str], settings: RolloutSettings) -> RuntimeConf
             max_total_tokens=settings.max_total_tokens,
             exec_timeout=settings.exec_timeout,
             summarize_at_tokens=settings.summarize_at_tokens,
-            compaction_tail_tokens=settings.compaction_tail_tokens,
-            compaction_fanout=settings.compaction_fanout,
         ),
         prompt_overrides=candidate,
     )
@@ -268,44 +254,14 @@ def _digest(rollout: Rollout, session_dir: Path) -> None:
         rollout.cells.append(Cell(index, code, "(no result)", True, False))
     rollout.cells.sort(key=lambda c: c.index)
 
-    rollups = [e for e in events if e["type"] == "rollup"]
     first_compaction = None
     for event in events:
         if event["type"] != "compaction":
             continue
-        block = event["block"]
-        staircase = (
-            hist.messages[event["summary_message_index"]]["content"]
-            if event.get("summary_message_index") is not None
-            else ""
-        )
         compaction = Compaction(
             message_index=event.get("summary_message_index") or 0,
-            header=_header(block),
-            summary=block["summary"],
-            tail_messages=len(event.get("tail_message_indices") or []),
-            pinned=event.get("pinned_prompt_index") is not None,
-            staircase_message=staircase,
+            summary=event["summary"],
         )
-        for key in event.get("rollups_sealed") or []:
-            for rb in rollups:
-                if [rb["tier"], *rb["branches"]] == list(key):
-                    children = [
-                        b
-                        for b in hist.blocks
-                        if b["tier"] == rb["tier"] - 1
-                        and rb["branches"][0] <= b["branches"][0]
-                        and b["branches"][1] <= rb["branches"][1]
-                    ]
-                    compaction.rollups.append(
-                        {
-                            "header": _header(rb),
-                            "text": rb["summary"],
-                            "children": [
-                                f"{_header(b)}\n{b['summary']}" for b in children
-                            ],
-                        }
-                    )
         rollout.compactions.append(compaction)
         if first_compaction is None:
             first_compaction = compaction.message_index
@@ -320,16 +276,6 @@ def _digest(rollout: Rollout, session_dir: Path) -> None:
                 cell.after_compaction = True
                 if key in before:
                     rollout.duplicate_cells.append((before[key], cell.index))
-
-
-def _header(block: dict[str, Any]) -> str:
-    branches = block["branches"]
-    branch = (
-        f"branch {branches[0]}"
-        if branches[1] - branches[0] == 1
-        else f"branches {branches[0]}-{branches[1] - 1}"
-    )
-    return f"[tier {block['tier']} | {branch} | messages {block['messages'][0]}-{block['messages'][1]}]"
 
 
 # --- scoring, including ledger checks for api questions ----------------------------

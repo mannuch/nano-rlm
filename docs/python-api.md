@@ -160,7 +160,6 @@ requests = hist.user_messages()           # original inputs, rolled-back attempt
 message = hist.messages[3]                # by session-wide message index
 earlier = hist.windows[0].messages        # the first context window
 child = await researcher.history()        # a child's, even while it runs
-originals = hist.expand(hist.blocks[-1])  # the messages the newest compaction block summarizes
 ```
 
 Each call returns a complete snapshot as of the read; call again to see new activity. `hist.events` holds the lifecycle records too, such as each child's spawn prompt and rollback markers. `history(session_dir=...)` reads any session directory, also outside a session; in split execution, a past [episode](continual-harness.md#episodes) the workspace doesn't have comes from the supervisor. [Context and history](context.md#the-ledger) describes the records.
