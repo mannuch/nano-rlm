@@ -118,6 +118,7 @@ matches its compaction config apart from the policy (`compaction = false`,
 |---|---|---|
 | Smoke | `smoke.toml`, `smoke_edits.toml` | No new error types; under 20% of `rlm.context.save` calls rejected (`num_context_edits_rejected`); at least half the edit-mode rollouts that pass 75% of the limit make an accepted edit |
 | Pilot | `pilot_25k.toml`, `pilot_16k.toml` (compaction only, 30 tasks x 3) | Rollout noise, how often the context reaches the threshold, and whether 16k already breaks the baseline. It sets the margin and task count for the full run |
+| Pilot, edits | `pilot_16k_edits.toml` (the same 30 tasks x 3 in edit mode) | An early paired read against `pilot_16k.toml`, and edit-mode failure modes, before the full run |
 | Full | `tblite.toml` vs `tblite_edits.toml` (or a 16k pair if the pilot says so); `swe.toml` vs `swe_edits.toml` | Reward and cost |
 
 The tight condition is 16k, not lower, because about 7k tokens of every request are fixed:
