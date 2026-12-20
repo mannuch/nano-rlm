@@ -11,7 +11,7 @@ subset = "hard51"
 
 [env.agent.harness]
 id = "rlm-refine"
-version = "7b843277c3c35370fd8481b5e5a7885f59b1d30b"
+version = "a7a3a7edbb7fb7721cd9a8d297d7c8b750220cfe"
 
 [env.agent.harness.policy]
 summarize_at_tokens = 80000
