@@ -63,7 +63,7 @@ The only process environment variable is `RLM_HOME` (default `~/.rlm`): the root
 | `context_edits` | false | Edit mode: the agent manages its own context with `rlm.context`, and the newest turns are rolled back at the limit instead of compacting. Requires `compaction: false` ([Edit mode](context.md#edit-mode)) |
 | `max_context_edits` | null | Accepted context edits per agent |
 | `context_edit_min_tokens` | 0 | Smallest estimated reduction an edit must make to be accepted |
-| `max_context_rollbacks` | 6 | Rollbacks without an accepted edit in between before the agent gets one final turn and the run ends with `compaction_failed` |
+| `max_context_rollbacks` | 50 | Rollbacks per agent; at the limit after the last one, the agent gets one final turn, and the run ends with `compaction_failed` if it frees no room |
 | `allow_git` | false | Lift the guard that refuses Git commands reaching beyond the current branch (other refs, branch and tag listings, `clone`, `fetch`, `pull`) |
 | `vision` | false | The model reads images: images a tool call shows (`attach_image(path, ...)`, image display output, MCP image blocks; up to 10 MiB of image file bytes in total per tool call) are sent as image parts in the tool response with its original tool call ID. Off, the result keeps a text pointer per image, naming an attached image's file |
 | `network_guidance` | true | Keep the prompt guidance that assumes outbound network access: installing extra kernel packages, and the online-solutions clause of the Git guard. Set it to false on a box with no network |

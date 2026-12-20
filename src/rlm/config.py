@@ -132,9 +132,9 @@ class ExecutionPolicy(_ConfigModel):
     """Accepted ``rlm.context.save`` calls per agent. None (default) = unlimited."""
     context_edit_min_tokens: int = Field(default=0, ge=0)
     """Smallest estimated reduction, in tokens, an edit must make to be accepted."""
-    max_context_rollbacks: int = Field(default=6, gt=0)
-    """Rollbacks per agent without an accepted edit in between, after which the agent
-    gets one final turn and the run ends with ``compaction_failed``."""
+    max_context_rollbacks: int = Field(default=50, gt=0)
+    """Rollbacks per agent; at the limit after the last one the agent gets one final
+    turn, and the run ends with ``compaction_failed`` if it frees no room."""
     max_concurrent_subagents: int = Field(default=4, gt=0)
     """Concurrent inference calls across the tree, including root and compaction calls.
     Queued calls prioritize shallower agents, FIFO within each depth. Tools run freely.

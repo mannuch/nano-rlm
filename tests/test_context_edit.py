@@ -444,6 +444,33 @@ async def test_a_rolled_back_rewrite_traces_to_its_original_request(session):
     await engine.aclose()
 
 
+async def test_an_edit_does_not_restore_the_runs_rollbacks(session):
+    drop = (
+        "ctx = await rlm.context.load()\n"
+        "await rlm.context.save([r for r in ctx if not r.get('runtime')])\n"
+    )
+    client = _Client(
+        [
+            (_cell("print('a')", "c1"), 100),
+            (_cell("print('b')", "c2"), 900),
+            (_cell(drop, "c3"), 100),
+            (_cell("print('c')", "c4"), 900),
+            (DummyMessage(content="done"), 100),
+        ]
+    )
+    config = _config(limit=500, max_context_rollbacks=1)
+    engine = RLMEngine(client=client, session=session, runtime_config=config)  # type: ignore
+
+    result = await engine.run("keep printing")
+
+    assert result.answer == "done"
+    metrics = engine.execution_snapshot()["metrics"]
+    assert metrics["num_context_edits"] == 1
+    assert metrics["num_context_rollbacks"] == 1
+    assert "final turn" in client.calls[4]["messages"][-1]["content"]
+    await engine.aclose()
+
+
 async def test_provider_overflow_rolls_back_and_retries(session):
     client = _Client(
         [

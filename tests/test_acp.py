@@ -161,7 +161,7 @@ class _Engine:
                 "context_edits": False,
                 "max_context_edits": None,
                 "context_edit_min_tokens": 0,
-                "max_context_rollbacks": 6,
+                "max_context_rollbacks": 50,
                 "allow_git": False,
                 "network_guidance": False,
                 "harness_enabled": True,

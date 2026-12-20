@@ -335,6 +335,7 @@ class RLMEngine:
         """The live context's size after the last work call: its prompt and reply."""
         self._request_ids: dict[int, str] = {}
         """Ledger index of each assistant message -> the request that produced it."""
+        self._rollbacks = 0
         self._rollbacks_since_edit = 0
         self._final_turn = False
         self._limit_notice_index: int | None = None
@@ -1614,9 +1615,9 @@ class RLMEngine:
 
     def _roll_back_context(self, tokens: int, *, ceiling: int | None = None) -> bool:
         """At the limit in edit mode, drop the newest model turns from the context and
-        leave a notice telling the agent to free room. After ``max_context_rollbacks``
-        rollbacks without an accepted edit, or when nothing can be dropped, the agent
-        gets one final turn. Returns False once that final turn is spent: the run ends.
+        leave a notice telling the agent to free room. Once the agent has used its
+        ``max_context_rollbacks``, or when nothing can be dropped, it gets one final turn
+        instead. Returns False once that final turn is spent: the run ends.
 
         ``ceiling`` is the size the provider rejected, which bounds the target below
         the configured limit.
@@ -1636,7 +1637,7 @@ class RLMEngine:
         keep = {indices[0], *self._locked_indices()}
         rollback = (
             None
-            if self._rollbacks_since_edit >= self.max_context_rollbacks
+            if self._rollbacks >= self.max_context_rollbacks
             else plan_rollback(
                 indices, messages, tokens=tokens, target=target, keep=keep
             )
@@ -1699,6 +1700,7 @@ class RLMEngine:
             )
             self._metrics.num_context_rollbacks += 1
             self._metrics.context_rollback_messages_dropped += len(rollback.dropped)
+            self._rollbacks += 1
             self._rollbacks_since_edit += 1
         self._final_turn = final
         self._context_tokens = None
