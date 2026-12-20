@@ -474,9 +474,10 @@ CONTEXT_EDITS_PROMPT = """## Managing your context
 Your context is yours to manage: nothing compacts it for you. Each tool result ends with
 `[context: ~N/M tokens; ~F fixed]`: your context's size, its limit, and the part no edit
 can remove (this system prompt and the current request), so you have about M - F tokens
-to work in. At the limit your newest turns are rolled back out of the context and you are
-told to free room, with your largest messages listed; if you then free none, the session
-ends.
+to work in. A tool result that would leave too little room is cut to its head and tail,
+with the full output kept in the ledger. At the limit your newest turns are rolled back out
+of the context and you are told to free room, with your largest messages listed; if you
+then free none, the session ends.
 
 Edit it from ipython. `ctx = await rlm.context.load()` returns the messages you can edit,
 oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, and where they
