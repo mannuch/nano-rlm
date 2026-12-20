@@ -73,7 +73,7 @@ The ranges are supplied by the engine, never by the model, so they are exact.
 
 ### Rollups
 
-Every `compaction_fanout` (default 5, written `F` below) consecutive blocks of one tier are merged into one block of the next tier by a side call over those summaries alone: tier 2 summarizes `F` branches, tier 3 summarizes `F^2`, tier k summarizes `F^(k-1)`. A rollup never sees the live context, only the child blocks, so it costs about `F` summaries' worth of input regardless of how long the session is.
+Every `compaction_fanout` (default 5, written `F` below) consecutive blocks of one tier are merged into one block of the next tier by a side call over those summaries alone: tier 2 summarizes `F` branches, tier 3 summarizes `F^2`, tier k summarizes `F^(k-1)`. A rollup never sees the live context, only the child blocks, so it costs about `F` summaries' worth of input regardless of how long the session is. It is sent without tools, and its reply is capped at the summary budget (`summary_budget_tokens`, at most half a known window): read as the state of an unfinished task, the blocks can otherwise draw a model into trying to keep working, which with tool calls refused may never produce a summary.
 
 | tier | one block summarizes  | one block covers   | built from     |
 | ---- | --------------------- | ------------------ | -------------- |

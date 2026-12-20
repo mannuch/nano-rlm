@@ -920,7 +920,8 @@ async def test_staircase_rolls_up_branch_summaries(session):
     assert engine._own_turns == 4
 
     rollup_call = client.calls[4]
-    assert rollup_call["tool_choice"] == "none"
+    assert "tools" not in rollup_call and "tool_choice" not in rollup_call
+    assert rollup_call["max_tokens"] == engine.summary_budget_tokens
     assert rollup_call["messages"][0]["role"] == "system"
     assert rollup_call["messages"][1]["content"].startswith(ROLLUP_PROMPT)
     assert "[tier 1 | branch 0" in rollup_call["messages"][1]["content"]

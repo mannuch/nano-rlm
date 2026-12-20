@@ -1582,12 +1582,16 @@ class RLMEngine:
             "messages": messages,
             "extra_headers": model_call_headers(request_id, self._invocation_id),
         }
-        if self._active_tool_schemas:
+        if self._active_tool_schemas and not rollup:
             request["tools"] = self._active_tool_schemas
             if checkpoint:
                 request["tool_choice"] = "none"
             else:
                 request["parallel_tool_calls"] = False
+        if rollup:
+            # A rollup only merges summaries: with no tools there is no call for the
+            # model to attempt, and the cap bounds a reply that never settles.
+            request["max_tokens"] = self._summary_budget
 
         try:
             response = await call_with_retries(self._model_attempt, **request)
