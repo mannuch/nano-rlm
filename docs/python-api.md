@@ -183,11 +183,12 @@ A record holds `i` (the message's ledger index), `role` and `text`, and when the
 
 `save` raises `ValueError` naming the rule a record breaks, so the cell can fix it:
 
-- A tool call and its result are kept or dropped together.
 - Records stay in the order `load()` returned them.
 - User messages and runtime notices can be dropped but not rewritten.
 - The current request (`locked`) is put back if left out and cannot change.
 - A save that grows the context must stay under the limit.
+
+A tool call and its results stay together, and a save that splits them is repaired rather than refused: a result dropped while its call stays becomes a stub naming its ledger index (a result no longer than the stub stays as it is), a result kept while its call is dropped becomes a note holding its text, and anything placed between a call and its results moves to after them. The `context_edit` ledger record lists the repairs.
 
 The edit applies when the cell ends, to the next model call; the latest `save` in a cell wins. Dropped and rewritten messages stay in the ledger, readable with `history()`.
 

@@ -14,11 +14,13 @@ Change the list with any Python, then ``await save(records)``:
 - set ``images`` to 0 to drop a tool result's images;
 - add ``{"text": ...}`` without ``i`` to insert a note.
 
-A tool call and its result are kept or dropped together, records stay in the order
-``load()`` returned them, and user messages and runtime notices can be dropped but not
-rewritten. ``save`` raises ``ValueError`` with the reason when a record breaks a rule, so
-you can fix it in the same cell. The edit applies when the cell ends, to your next model
-call; the latest ``save`` in a cell wins. Dropped and rewritten messages stay in the
+Records stay in the order ``load()`` returned them, and user messages and runtime notices
+can be dropped but not rewritten. A tool call keeps its results: a result dropped while
+its call stays becomes a stub pointing to the ledger, a result kept without its call
+becomes a note, and anything placed between a call and its results moves after them; the
+edit records these repairs. ``save`` raises ``ValueError`` with the reason when a record
+breaks a rule, so you can fix it in the same cell. The edit applies when the cell ends,
+to your next model call; the latest ``save`` in a cell wins. Dropped and rewritten messages stay in the
 ledger, readable with ``history()``.
 """
 

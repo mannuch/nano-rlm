@@ -1587,6 +1587,7 @@ class RLMEngine:
                 "dropped": plan.dropped,
                 "rewritten": rewritten,
                 "notes": notes,
+                "repairs": plan.repairs,
                 "tokens_before": plan.tokens_before,
                 "tokens_after": plan.tokens_after,
             }

@@ -117,9 +117,6 @@ def test_plan_rewrites_call_code_and_keeps_its_id():
 @pytest.mark.parametrize(
     ("items", "reason"),
     [
-        ([{"i": 1}, {"i": 2}, {"i": 4}, {"i": 5}], "kept or dropped together"),
-        ([{"i": 1}, {"i": 3}, {"i": 4}, {"i": 5}], "kept or dropped together"),
-        ([{"i": 1}, {"i": 2}, {"text": "n"}, {"i": 3}], "between a tool call"),
         ([{"i": 1}, {"i": 4}, {"i": 5}, {"i": 2}, {"i": 3}], "out of order"),
         ([{"i": 1, "text": "other task"}], "not rewritten"),
         ([{"i": 1}, {"i": 6}], "not an editable message"),
@@ -132,6 +129,30 @@ def test_plan_rewrites_call_code_and_keeps_its_id():
 def test_plan_rejects_invalid_saves(items, reason):
     with pytest.raises(ContextEditError, match=reason):
         _plan(items)
+
+
+def test_plan_repairs_broken_tool_exchanges():
+    stubbed = _plan([{"i": 1}, {"i": 2}, {"i": 4}, {"i": 5}])
+    assert [index for index, _ in stubbed.entries] == [0, 1, 2, None, 4, 5]
+    assert stubbed.sources == {3: 3}
+    stub = stubbed.entries[3][1]
+    assert stub["tool_call_id"] == "c2" and "ledger message 3" in stub["content"]
+    assert stubbed.dropped == [] and stubbed.rewritten == [3]
+    assert "replaced by stubs" in stubbed.repairs[0]
+
+    converted = _plan([{"i": 1}, {"i": 3}, {"i": 4}, {"i": 5}])
+    assert [index for index, _ in converted.entries] == [0, 1, None, 4, 5]
+    assert "one one" in converted.entries[2][1]["content"]
+    assert converted.dropped == [2, 3] and converted.notes == [2]
+    assert "turned into notes" in converted.repairs[0]
+
+    moved = _plan([{"i": 1}, {"i": 2}, {"text": "n"}, {"i": 3}])
+    assert [index for index, _ in moved.entries] == [0, 1, 2, 3, None]
+    assert "moved to directly after their call" in moved.repairs[0]
+
+    # A result no longer than the stub stays as it is.
+    with pytest.raises(ContextEditError, match="changes nothing once repaired"):
+        _plan([{"i": 1}, {"i": 2}, {"i": 3}, {"i": 4}])
 
 
 def test_locked_prompt_is_reinserted_and_cannot_change():
@@ -300,7 +321,7 @@ async def test_a_rejected_save_raises_in_the_cell_and_changes_nothing(session):
     code = (
         "ctx = await rlm.context.load()\n"
         "try:\n"
-        "    await rlm.context.save([r for r in ctx if r['role'] != 'tool'])\n"
+        "    await rlm.context.save([*ctx, {'i': 999}])\n"
         "except ValueError as error:\n"
         "    print('rejected:', error)\n"
     )
@@ -316,7 +337,7 @@ async def test_a_rejected_save_raises_in_the_cell_and_changes_nothing(session):
     await engine.run("try a bad edit")
 
     output = client.calls[2]["messages"][-1]["content"]
-    assert "rejected:" in output and "kept or dropped together" in output
+    assert "rejected:" in output and "not an editable message" in output
     assert [w.reason for w in History(session.dir).windows] == ["start"]
     assert engine.execution_snapshot()["metrics"]["num_context_edits_rejected"] == 1
     await engine.aclose()

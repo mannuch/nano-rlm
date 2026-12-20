@@ -29,6 +29,12 @@ LIMIT_KIND = "context_limit"
 STUB_NOTE = "[context edited: earlier messages were removed here]"
 """Separates two assistant messages a drop would otherwise make adjacent."""
 
+DROPPED_RESULT = (
+    "[output removed by a context edit; the full text is ledger message {index}]"
+)
+"""Stands in for a tool result a save dropped while keeping its call, since providers
+need a result for every call."""
+
 _OPAQUE_REASONING_FIELDS = ("reasoning_details",)
 """Provider reasoning that can't be edited consistently: dropped from a rewritten
 assistant message."""
@@ -63,6 +69,8 @@ class EditPlan:
     kept: list[int] = field(default_factory=list)
     dropped: list[int] = field(default_factory=list)
     rewritten: list[int] = field(default_factory=list)
+    repairs: list[str] = field(default_factory=list)
+    """What the save broke and was repaired, for the model: see ``_regroup``."""
     tokens_before: int | None = None
     tokens_after: int | None = None
 
@@ -72,6 +80,7 @@ class EditPlan:
             "dropped": len(self.dropped),
             "rewritten": len(self.rewritten),
             "notes": len(self.notes),
+            "repairs": list(self.repairs),
             "tokens_before": self.tokens_before,
             "tokens_after": self.tokens_after,
         }
@@ -267,6 +276,91 @@ def _encodable(text: Any, what: str) -> str:
     return text
 
 
+def _regroup(
+    chosen: list[tuple[int | None, dict, bool]],
+    owner: dict[int, int],
+    by_index: dict[int, dict],
+    repairs: list[str],
+) -> list[tuple[int | None, dict, bool]]:
+    """Repair the tool exchanges a save broke, so that every kept call is followed
+    directly by its results and no result is left without its call:
+
+    - a result dropped while its call stays becomes a stub that points to the ledger,
+      or stays as it is when it is no longer than the stub;
+    - a result kept while its call is dropped becomes a note holding its text;
+    - a kept call's results move to directly after it, so whatever sat between them
+      ends up after the results.
+
+    Each repair is described in ``repairs``, for the model."""
+    results: dict[int, list[int]] = {}
+    for tool_index, call_index in owner.items():
+        results.setdefault(call_index, []).append(tool_index)
+    where = {entry[0]: pos for pos, entry in enumerate(chosen) if entry[0] is not None}
+
+    stubbed: list[int] = []
+    restored: list[int] = []
+    converted: list[int] = []
+    shaped: list[tuple[int | None, dict, bool]] = []
+    order: list[int] = []  # positions in ``chosen``, in the order they are placed
+    for pos, (index, message, changed) in enumerate(chosen):
+        call_index = owner.get(index) if index is not None else None
+        if call_index is not None and call_index in where:
+            continue  # placed with its call
+        if call_index is not None:
+            text = (
+                f"Output of message {index}, whose tool call (message {call_index}) "
+                f"was dropped from the context:\n{message_text(message)}"
+            )
+            if count := image_count(message):
+                text += f"\n[{count} image(s) not kept]"
+            shaped.append((None, note_message(text), True))
+            converted.append(index)
+            order.append(pos)
+            continue
+        shaped.append((index, message, changed))
+        order.append(pos)
+        for tool_index in results.get(index, []) if index is not None else []:
+            if tool_index in where:
+                shaped.append(chosen[where[tool_index]])
+                order.append(where[tool_index])
+                continue
+            original = by_index[tool_index]
+            stub = DROPPED_RESULT.format(index=tool_index)
+            if len(message_text(original)) <= len(stub) and not image_count(original):
+                shaped.append((tool_index, original, False))
+                restored.append(tool_index)
+            else:
+                shaped.append((tool_index, _with_text(original, stub, 0), True))
+                stubbed.append(tool_index)
+
+    if stubbed:
+        repairs.append(
+            f"message(s) {_listed(stubbed)}: tool results dropped while their call "
+            "stayed, replaced by stubs pointing to the ledger (drop the call as well to "
+            "remove both)"
+        )
+    if restored:
+        repairs.append(
+            f"message(s) {_listed(restored)}: tool results dropped while their call "
+            "stayed, kept since they are no longer than a stub"
+        )
+    if converted:
+        repairs.append(
+            f"message(s) {_listed(converted)}: tool results kept while their call was "
+            "dropped, turned into notes holding their text"
+        )
+    if order != sorted(order):
+        repairs.append(
+            "tool results moved to directly after their call: anything placed between "
+            "a call and its results now follows them"
+        )
+    return shaped
+
+
+def _listed(indices: Sequence[int]) -> str:
+    return ", ".join(str(index) for index in indices)
+
+
 def plan_edit(
     items: Sequence[Any],
     *,
@@ -389,30 +483,7 @@ def plan_edit(
         chosen.insert(slot, (index, by_index[index], False))
         seen.add(index)
 
-    kept_ids = {index for index, _, _ in chosen if index is not None}
-    for tool_index, call_index in owner.items():
-        if (tool_index in kept_ids) != (call_index in kept_ids):
-            raise ContextEditError(
-                f"message {call_index} (a tool call) and message {tool_index} (its "
-                "result) must be kept or dropped together"
-            )
-    for pos, (index, _, _) in enumerate(chosen):
-        if index is not None or pos == 0:
-            continue
-        previous = chosen[pos - 1]
-        following = chosen[pos + 1] if pos + 1 < len(chosen) else None
-        after_call = previous[1].get("role") == "assistant" and bool(
-            previous[1].get("tool_calls")
-        )
-        between_results = (
-            following is not None
-            and previous[0] in owner
-            and owner.get(following[0]) == owner[previous[0]]
-        )
-        if after_call or between_results:
-            raise ContextEditError(
-                f"record {pos}: a note cannot sit between a tool call and its result"
-            )
+    chosen = _regroup(chosen, owner, by_index, plan.repairs)
 
     # Keep the conversation shaped as providers expect it: no two assistant
     # messages in a row, and no assistant message first after the system prompt.
@@ -441,7 +512,8 @@ def plan_edit(
         else:
             plan.notes.append(len(plan.entries))
         plan.entries.append((None, message))
-    plan.dropped = [index for index, _ in editable if index not in seen]
+    remaining = {*plan.kept, *plan.sources.values()}
+    plan.dropped = [index for index, _ in editable if index not in remaining]
 
     before_size = size(m for _, m in editable)
     after_size = size(m for _, m, _ in shaped)
@@ -453,7 +525,8 @@ def plan_edit(
         )
     unchanged = not plan.dropped and not plan.rewritten and not plan.notes
     if unchanged:
-        raise ContextEditError("the save changes nothing")
+        repaired = f" once repaired ({'; '.join(plan.repairs)})" if plan.repairs else ""
+        raise ContextEditError(f"the save changes nothing{repaired}")
     if after_size > before_size:
         if budget.limit is None or budget.tokens is None:
             raise ContextEditError(
