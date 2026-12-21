@@ -179,7 +179,7 @@ ctx.insert(0, {"text": "LEDGER: parser fixed; --strict still unhandled"})
 await rlm.context.save(ctx)
 ```
 
-A record holds `i` (the message's ledger index), `role` and `text`, and when they apply `call` (the code of a tool call), `images` (how many images a tool result shows), `note` (a note the agent wrote), `runtime` (a runtime notice) and `locked` (the current request). Leaving a record out drops the message; changing `text` or `call` rewrites a tool result, the agent's own text, its code or a note; `"images": 0` drops a result's images; a record with only `text` inserts a note.
+A record holds `i` (the message's ledger index), `role`, `text` and `tokens` (the whole message's estimated size, reasoning and call included, so a tool call whose `text` is empty can still be large), and when they apply `call` (the code of a tool call), `images` (how many images a tool result shows), `note` (a note the agent wrote), `runtime` (a runtime notice) and `locked` (the current request). Leaving a record out drops the message; changing `text` or `call` rewrites a tool result, the agent's own text, its code or a note; `"images": 0` drops a result's images; a record with only `text` inserts a note.
 
 `save` raises `ValueError` naming the rule a record breaks, so the cell can fix it:
 

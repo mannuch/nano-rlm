@@ -82,9 +82,24 @@ def _plan(items, *, locked=frozenset({1}), notes=frozenset(), budget=None):
 def test_render_hides_the_system_prompt_and_the_in_flight_call():
     records = render(INDICES, CONTEXT, locked={1}, notes=set())
     assert [r["i"] for r in records] == [1, 2, 3, 4, 5]
-    assert records[0] == {"i": 1, "role": "user", "text": "task", "locked": True}
+    assert records[0] == {
+        "i": 1,
+        "role": "user",
+        "text": "task",
+        "tokens": 9,
+        "locked": True,
+    }
     assert records[1]["call"] == "print(1)"
     assert records[2]["text"] == "one " * 50
+
+
+def test_record_tokens_count_the_whole_message_as_a_share_of_the_context():
+    reasoning = {**_call(2, "print(1)"), "reasoning_content": "thinking " * 100}
+    context = [*CONTEXT[:2], reasoning, *CONTEXT[3:]]
+    records = render(INDICES, context, locked={1}, notes=set(), tokens=1_000)
+    assert records[1]["text"] == ""
+    assert records[1]["tokens"] > records[2]["tokens"] > records[3]["tokens"]
+    assert sum(r["tokens"] for r in records) < 1_000
 
 
 def test_plan_rewrites_drops_and_inserts_notes():

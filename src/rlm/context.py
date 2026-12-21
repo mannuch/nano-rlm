@@ -1,7 +1,8 @@
 """Edit the context you will see next (edit mode: ``policy.context_edits``).
 
 ``records = await load()`` returns every message you can edit, oldest first, as
-dictionaries: ``i`` (its ledger index), ``role``, ``text``, and when they apply ``call``
+dictionaries: ``i`` (its ledger index), ``role``, ``text``, ``tokens`` (the whole
+message's estimated size, reasoning and call included), and when they apply ``call``
 (the code of the tool call an assistant message made), ``images`` (how many images a
 tool result shows), ``note`` (a note you wrote), ``runtime`` (a runtime notice) and
 ``locked`` (the current request: it can move but not change or go).

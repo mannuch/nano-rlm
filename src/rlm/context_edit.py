@@ -206,13 +206,21 @@ def render(
     *,
     locked: set[int],
     notes: set[int],
+    tokens: int | None = None,
 ) -> list[dict]:
     """The records ``rlm.context.load()`` returns: every message the model can edit,
-    which is the context minus the system message and the in-flight call."""
+    which is the context minus the system message and the in-flight call. Each record's
+    ``tokens`` estimates the whole message, reasoning and call included, as a share of
+    ``tokens`` (the context's size) or at four characters per token without it."""
+    per_char = tokens / (size(messages) or 1) if tokens else 0.25
     records = []
     for index, message in _editable(indices, messages):
         role = message.get("role")
-        record: dict[str, Any] = {"i": index, "role": role}
+        record: dict[str, Any] = {
+            "i": index,
+            "role": role,
+            "tokens": round(per_char * size([message])),
+        }
         if index in notes:
             record["note"] = True
             record["text"] = note_text(message)
@@ -581,7 +589,11 @@ class ContextEdits:
         return {
             "window": window,
             "records": render(
-                indices, messages, locked=self._locked(), notes=self.notes
+                indices,
+                messages,
+                locked=self._locked(),
+                notes=self.notes,
+                tokens=self._budget().tokens,
             ),
         }
 
