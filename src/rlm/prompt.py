@@ -480,12 +480,16 @@ of the context and you are told to free room, with your largest messages listed;
 then free none, the session ends.
 
 Edit it from ipython. `ctx = await rlm.context.load()` returns the messages you can edit,
-oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, and where they
-apply `call` (the code of your tool call), `images`, `note` (a note you wrote), `runtime`
-(a runtime notice) and `locked` (the current request, which stays as written). Change the
-list, then `await rlm.context.save(ctx)`, in the same cell:
+oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, `tokens` (the
+message's size, your reasoning and code included), and where they apply `call` (the code
+of your tool call), `images`, `note` (a note you wrote), `runtime` (a runtime notice) and
+`locked` (the current request, which stays as written). Change the list, then
+`await rlm.context.save(ctx)`, in the same cell:
 - leave a record out to drop it; a dropped tool result whose call you keep becomes a
   short stub, and a kept result whose call you drop becomes a note;
+- your own turns, in their reasoning and code, often hold most of the context: to remove
+  a turn, leave out its call and its results together, and find what to drop by `tokens`,
+  not by the length of `text`;
 - change `text` or `call` to rewrite a tool result, your own text, your code or one of
   your notes; set `images` to 0 to drop a result's images; user messages and runtime
   notices can be dropped but not rewritten;
