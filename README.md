@@ -12,7 +12,7 @@ nano-rlm runs as an [Agent Client Protocol](https://agentclientprotocol.com/) ag
 - **One persistent kernel.** By default the model has a single tool, `ipython`. Shell work goes through `rlm.shell.run` or `!cmd`, edits through the pre-imported `edit`, and variables, imports and loaded data persist from cell to cell.
 - **Recursion from Python.** `await rlm.agent.spawn(task=...)` returns a handle to a sub-agent that keeps running across cells. Agents report to their parent's inbox, and the parent waits, steers, reads their history or cancels them.
 - **Supervised background work.** Shell jobs, long-lived services and watches on agents, jobs and paths are owned by a supervisor, so they survive a lost variable or a kernel crash.
-- **Unbounded sessions.** The engine compacts the context when it runs out of room into a staircase of summaries that keeps the whole session at decreasing resolution; the kernel keeps its state and the full history stays readable from Python.
+- **Unbounded sessions.** The engine compacts the context into a handoff summary when it runs out of room; the kernel keeps its state and the full history stays readable from Python.
 - **Continual harness.** Prompt notes, memories, skill entries, sub-agent specs and past episodes persist beside the system prompt, written by the agent itself, and authored skill packages persist across sessions.
 - **Tools where they belong.** Native tool calls (`bash`, `edit`, `fetch`), Python tool packages, `SKILL.md` workflows, and MCP servers whose credentials never reach the kernel.
 - **Split execution.** The agent loop and credentials can stay in the harness while the tools run in a separate workspace, over stdio or TCP.
@@ -113,5 +113,4 @@ the endpoint.
 
 ## Acknowledgements
 
-- [headlong](https://github.com/laude-institute/headlong) (Laude Institute) for the tiered memory design that the compaction staircase, rollups, and verbatim tail follow: `design/tiered_memory.md` and `bin/recap --context`.
 - [prime-agent](https://github.com/PrimeIntellect-ai/prime-agent) (Prime Intellect) for the continual harness: the prompt/memory/skill/subagent entries, layered stores, and the skill contract that nano-rlm's harness adopts.

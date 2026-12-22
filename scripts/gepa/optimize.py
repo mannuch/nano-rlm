@@ -141,7 +141,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--minibatch", type=int, default=3)
     parser.add_argument("--concurrency", type=int, default=6)
     parser.add_argument("--summarize-at", type=int, default=10_000)
-    parser.add_argument("--tail", type=int, default=1_000)
     parser.add_argument("--max-depth", type=int, default=1)
     parser.add_argument(
         "--delegation-prompt",
@@ -184,7 +183,6 @@ def main(argv: list[str] | None = None) -> int:
         api_key=api_key,
         base_url=args.base_url,
         summarize_at_tokens=args.summarize_at,
-        compaction_tail_tokens=args.tail,
         max_depth=args.max_depth,
         delegation_prompt=args.delegation_prompt,
         timeout_s=args.timeout,

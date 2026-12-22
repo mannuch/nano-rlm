@@ -9,17 +9,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
-_BLOCK_FIELDS = (
-    "tier",
-    "branches",
-    "messages",
-    "windows",
-    "turns",
-    "summary",
-    "request_id",
-)
-
-
 HISTORY_PAGE_BYTES = 8 * 1024 * 1024
 """JSON bytes of ledger records one page of another agent's history holds, beyond its
 first record: half a frame, so a page always crosses the broker and execution wire."""
@@ -105,32 +94,6 @@ class History:
                         event["window"], event["reason"], list(indices), self.messages
                     )
                 )
-
-    @property
-    def blocks(self) -> list[dict]:
-        """Compaction staircase blocks in ledger order, excluding those of rolled-back
-        prompt attempts: each names the ``tier`` and the ``branches``, ``messages``,
-        ``windows``, and ``turns`` ranges its ``summary`` covers."""
-        blocks: list[tuple[int, dict]] = []
-        positions: dict[str, int] = {}
-        for position, event in enumerate(self.events):
-            positions.setdefault(event["id"], position)
-            if event["type"] == "compaction" and "block" in event:
-                blocks.append((position, event["block"]))
-            elif event["type"] == "rollup":
-                blocks.append((position, {key: event[key] for key in _BLOCK_FIELDS}))
-            elif event["type"] == "prompt_rollback":
-                attempt = positions.get(event["prompt_id"], position)
-                blocks = [item for item in blocks if item[0] < attempt]
-        return [block for _, block in blocks]
-
-    def expand(self, block: dict | int) -> list[dict]:
-        """The ledger messages a compaction block summarizes: pass a record from
-        ``blocks`` or its position in that list."""
-        if isinstance(block, int):
-            block = self.blocks[block]
-        first, last = block["messages"]
-        return self.messages[first : last + 1]
 
     def user_messages(self) -> list[dict]:
         """Original user inputs, including attempts identified by rollback events."""

@@ -697,13 +697,12 @@ async def test_root_session_records_an_episode_at_close(session, tmp_path, recor
     assert re.fullmatch(
         r"episodes/\d{4}-\d{2}/\d{2}T\d{6}\.\d{3}-" + session.dir.name, episode.path
     )
-    assert meta["blocks"] == []
     assert meta["ended_at"] >= meta["started_at"]
     assert records[0]["id"] == episode.id
     assert records[0]["global_dir"] == str(global_dir.resolve())
 
 
-async def test_compacted_session_episode_carries_its_blocks(session, tmp_path):
+async def test_compacted_session_episode_carries_its_summary(session, tmp_path):
     global_dir = tmp_path / "global"
     client = DummyClient(
         [
@@ -722,9 +721,7 @@ async def test_compacted_session_episode_carries_its_blocks(session, tmp_path):
 
     store = HarnessStore(global_dir, scope="global").load()
     (episode,) = store.list("episode")
-    assert "\n\n[tier 1 | branch 0 |" in episode.content
-    assert "branch one summary" in episode.content
-    assert [b["tier"] for b in episode.metadata["blocks"]] == [1]
+    assert "\n\nbranch one summary\n\n" in episode.content
     assert episode.version == 1
 
 

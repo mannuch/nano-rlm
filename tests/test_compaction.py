@@ -23,15 +23,12 @@ from conftest import (
 )
 from rlm.compaction import (
     CUT_REPLY_NOTE,
-    PINNED_PROMPT_NOTE,
-    ROLLUP_PROMPT,
-    STAIRCASE_FRAMING,
+    SUMMARY_FRAMING,
     TOOL_OUTPUT_STUB,
     CompactionFailed,
     CompactionFormatViolation,
     is_context_overflow,
     omission_marker,
-    prompt_pointer_note,
     trim_summary_input,
 )
 from rlm.config import (
@@ -43,7 +40,6 @@ from rlm.config import (
 from rlm.engine import RLMEngine
 from rlm.history import history
 from rlm.session import Session
-from rlm.staircase import Block, Staircase, select_tail
 from rlm.supervisor import SessionTreeSupervisor
 
 
@@ -140,95 +136,20 @@ def _config(
     summarize_at_tokens: int | None = None,
     compaction: bool = True,
     max_compaction_attempts: int = 5,
-    compaction_fanout: int = 5,
-    compaction_tail_tokens: int = 12_000,
-    compaction_prompt_tokens: int = 4_000,
-    prompt_overrides: dict[str, str] | None = None,
     summary_budget_tokens: int = 24_576,
 ):
     return RuntimeConfig(
         model="test-model",
         provider=ProviderConfig(base_url=None, api_key="test-key"),
         invocation=InvocationContext(),
-        prompt_overrides=prompt_overrides or {},
         policy=ExecutionPolicy(
             max_depth=max_depth,
             max_concurrent_subagents=max(4, max_depth),
             compaction=compaction,
             summarize_at_tokens=summarize_at_tokens,
             max_compaction_attempts=max_compaction_attempts,
-            compaction_fanout=compaction_fanout,
-            compaction_tail_tokens=compaction_tail_tokens,
-            compaction_prompt_tokens=compaction_prompt_tokens,
             summary_budget_tokens=summary_budget_tokens,
         ),
-    )
-
-
-def _block(tier: int, start: int, end: int) -> Block:
-    return Block(
-        tier=tier,
-        branches=(start, end),
-        messages=(start * 10, end * 10 - 1),
-        windows=(start, end - 1),
-        turns=(start * 4, end * 4 - 1),
-        summary=f"t{tier}:{start}-{end}",
-        request_id=f"req-{tier}-{start}",
-    )
-
-
-def test_staircase_layout_decomposes_branches_in_base_fanout():
-    staircase = Staircase(2)
-    layouts = []
-    for branch in range(9):
-        staircase.add_branch(_block(1, branch, branch + 1))
-        while pending := staircase.unsealed():
-            for tier, start, end in pending:
-                staircase.seal(_block(tier, start, end))
-        layouts.append([block.key for block in staircase.segments()])
-
-    assert layouts == [
-        [(1, 0, 1)],
-        [(2, 0, 2)],
-        [(2, 0, 2), (1, 2, 3)],
-        [(3, 0, 4)],
-        [(3, 0, 4), (1, 4, 5)],
-        [(3, 0, 4), (2, 4, 6)],
-        [(3, 0, 4), (2, 4, 6), (1, 6, 7)],
-        [(4, 0, 8)],
-        [(4, 0, 8), (1, 8, 9)],
-    ]
-    top = staircase.blocks[(4, 0, 8)]
-    assert staircase.children(4, 0, 8) == [
-        staircase.blocks[(3, 0, 4)],
-        staircase.blocks[(3, 4, 8)],
-    ]
-    assert top.header() == (
-        "[tier 4 | branches 0-7 | windows 0-7 | messages 0-79 | turns 0-31]"
-    )
-    assert staircase.blocks[(1, 8, 9)].header() == (
-        "[tier 1 | branch 8 | window 8 | messages 80-89 | turns 32-35]"
-    )
-
-
-def test_staircase_shows_children_of_a_missing_rollup():
-    staircase = Staircase(3)
-    for branch in range(4):
-        staircase.add_branch(_block(1, branch, branch + 1))
-
-    assert staircase.unsealed() == [(2, 0, 3)]
-    assert [block.key for block in staircase.segments()] == [
-        (1, 0, 1),
-        (1, 1, 2),
-        (1, 2, 3),
-        (1, 3, 4),
-    ]
-    staircase.seal(_block(2, 0, 3))
-    assert staircase.unsealed() == []
-    assert [block.key for block in staircase.segments()] == [(2, 0, 3), (1, 3, 4)]
-    assert staircase.render().startswith(
-        "[tier 2 | branches 0-2 | windows 0-2 | messages 0-29 | turns 0-11]\nt2:0-3\n\n"
-        "[tier 1 | branch 3"
     )
 
 
@@ -249,7 +170,6 @@ async def test_compaction_attempt_limit_is_configurable(session, attempts):
         {"role": "system", "content": "system"},
         {"role": "user", "content": "prompt"},
     ]
-    session.replace_context(messages, reason="start")
 
     try:
         with pytest.raises(
@@ -284,7 +204,7 @@ async def test_compaction_requires_normal_termination(
     engine = RLMEngine(
         client=client,  # type: ignore[arg-type]
         session=session,
-        runtime_config=_config(max_compaction_attempts=2, compaction_tail_tokens=0),
+        runtime_config=_config(max_compaction_attempts=2),
     )
     messages = [
         {"role": "system", "content": "system"},
@@ -341,7 +261,6 @@ async def test_compaction_retries_reasoning_without_final_content(session, conte
         {"role": "system", "content": "system"},
         {"role": "user", "content": "task"},
     ]
-    session.replace_context(messages, reason="start")
     try:
         await engine._compact_branch(messages, turn=0)
         assert "complete summary" in session.messages[1]["content"]
@@ -414,13 +333,11 @@ async def test_tool_result_overflow_compacts_and_retries(session, tmp_path, spli
     assert engine._metrics.num_compactions == 1
     assert client.calls[3]["tool_choice"] == "none"
     retry_messages = client.calls[4]["messages"]
-    assert len(retry_messages) == 3
-    # The task prompt is re-attached ahead of the staircase, keeping its index.
-    assert retry_messages[1] == client.calls[1]["messages"][1]
-    assert retry_messages[2]["content"].startswith(
-        '<runtime_event kind="compaction">\n' + STAIRCASE_FRAMING
+    assert len(retry_messages) == 2
+    assert retry_messages[1]["content"].startswith(
+        '<runtime_event kind="compaction">\n' + SUMMARY_FRAMING
     )
-    named = re.search(r"available in (\S+)\. ", retry_messages[2]["content"])
+    named = re.search(r"available in (\S+)\. ", retry_messages[1]["content"])
     assert named is not None
     assert (Path(named.group(1)) != session.dir / "messages.jsonl") is split
     records = [
@@ -447,19 +364,13 @@ async def test_tool_result_overflow_compacts_and_retries(session, tmp_path, spli
     assert not any(entry["type"].startswith("checkpoint_") for entry in records)
     ledger = await history(session.dir)
     assert ledger.windows[0].messages == client.calls[1]["messages"]
-    assert ledger.windows[1].messages[:3] == retry_messages
+    assert ledger.windows[1].messages[:2] == retry_messages
     assert ledger.windows[1].messages == session.messages
-    assert (
-        ledger.windows[1].message_indices[:2] == ledger.windows[0].message_indices[:2]
-    )
-    compaction = next(entry for entry in records if entry["type"] == "compaction")
-    assert compaction["pinned_prompt_index"] == 1
-    assert compaction["summary_message_index"] == ledger.windows[1].message_indices[2]
+    assert ledger.windows[0].message_indices[0] == ledger.windows[1].message_indices[0]
 
 
 async def test_overflow_recovers_without_discovered_threshold(session):
-    """Reactive compaction works when the provider advertises no context window, and
-    the summary request uses the configured checkpoint prompt."""
+    """Reactive compaction works when the provider advertises no context window."""
     client = _ScriptedClient(
         [
             _response(
@@ -477,9 +388,7 @@ async def test_overflow_recovers_without_discovered_threshold(session):
     engine = RLMEngine(
         client=client,  # type: ignore[arg-type]
         session=session,
-        runtime_config=_config(
-            prompt_overrides={"checkpoint": "CUSTOM CHECKPOINT INSTRUCTIONS"}
-        ),
+        runtime_config=_config(),
     )
 
     try:
@@ -490,9 +399,6 @@ async def test_overflow_recovers_without_discovered_threshold(session):
     assert engine.summarize_at_tokens is None
     assert result.answer == "done"
     assert engine._metrics.num_compactions == 1
-    summary_request = client.calls[3]["messages"][-1]["content"]
-    assert summary_request.startswith("CUSTOM CHECKPOINT INSTRUCTIONS")
-    assert engine.execution_snapshot()["limits"]["prompt_overrides"] == ["checkpoint"]
 
 
 async def test_context_overflow_propagates_when_compaction_is_disabled(session):
@@ -558,10 +464,7 @@ async def test_window_cut_reply_is_kept_and_compacted(session):
     assert CUT_REPLY_NOTE in checkpoint[-1]["content"]
     assert checkpoint[-2] == {"role": "assistant", "content": "partial decode"}
     assert omission_marker(2) in checkpoint
-    resumed = client.calls[3]["messages"]
-    # No verbatim tail: the window ends on the staircase, never on the cut reply.
-    assert [message["role"] for message in resumed] == ["system", "user", "user"]
-    assert STAIRCASE_FRAMING in resumed[-1]["content"]
+    assert len(client.calls[3]["messages"]) == 2
     records = [
         json.loads(line)
         for line in (session.dir / "messages.jsonl").read_text().splitlines()
@@ -673,11 +576,7 @@ async def test_overflow_compacts_with_a_trimmed_request(session):
     engine = RLMEngine(
         client=client,  # type: ignore[arg-type]
         session=session,
-        runtime_config=_config(
-            summary_budget_tokens=2_000,
-            max_compaction_attempts=1,
-            compaction_tail_tokens=0,
-        ),
+        runtime_config=_config(summary_budget_tokens=2_000, max_compaction_attempts=1),
     )
     engine.context_window = 10_000
     messages = _exchanges(4, 4_000)
@@ -780,469 +679,6 @@ async def test_checkpoint_fallback_preserves_kernel_warning_without_large_output
         assert engine._metrics.num_compactions == 1
     finally:
         engine.close()
-
-
-def _work(prompt_tokens: int = 200) -> DummyResponse:
-    return _response(
-        DummyMessage(tool_calls=[DummyToolCall("ipython", {"code": "print(1)"})]),
-        prompt_tokens=prompt_tokens,
-    )
-
-
-async def test_compaction_preserves_skills_announced_after_the_prompt(
-    session, tmp_path, monkeypatch
-):
-    root = tmp_path / "skills"
-    monkeypatch.setattr("rlm.engine.SKILLS_ROOT", root)
-    write_skill = (
-        "from pathlib import Path\n"
-        f"skill = Path({str(root)!r}) / 'greeter'\n"
-        "skill.mkdir(parents=True)\n"
-        "(skill / 'SKILL.md').write_text("
-        "'---\\nname: greeter\\ndescription: Greet people by name\\n---\\n')\n"
-    )
-    client = _ScriptedClient(
-        [
-            _response(
-                DummyMessage(
-                    tool_calls=[DummyToolCall("ipython", {"code": write_skill})]
-                )
-            ),
-            _work(prompt_tokens=50_000),
-            _response(DummyMessage(content="branch summary")),
-            _response(DummyMessage(content="done")),
-        ]
-    )
-    engine = RLMEngine(
-        client=client,  # type: ignore[arg-type]
-        session=session,
-        runtime_config=_config(summarize_at_tokens=40_000),
-    )
-    try:
-        result = await engine.run("task")
-    finally:
-        engine.close()
-
-    line = f"- greeter: Greet people by name (file: {root / 'greeter' / 'SKILL.md'})"
-    assert result.answer == "done"
-    assert engine._metrics.num_compactions == 1
-    assert "- greeter:" not in client.calls[0]["messages"][0]["content"]
-    assert line in client.calls[1]["messages"][-1]["content"]
-    checkpoint = client.calls[2]["messages"][-1]["content"]
-    assert (
-        "Preserve these skills, added after the system prompt was built" in checkpoint
-    )
-    assert line in checkpoint
-    # Announced once: the compacted window keeps the original notice in its verbatim
-    # tail and gets no second one.
-    final = [str(m.get("content")) for m in client.calls[3]["messages"]]
-    assert sum('<runtime_event kind="skills">' in c for c in final) == 1
-
-
-async def test_failed_turn_rolls_back_a_skill_notice_and_resends_it(
-    session, tmp_path, monkeypatch
-):
-    root = tmp_path / "skills"
-    monkeypatch.setattr("rlm.engine.SKILLS_ROOT", root)
-    write_skill = (
-        "from pathlib import Path\n"
-        f"skill = Path({str(root)!r}) / 'greeter'\n"
-        "skill.mkdir(parents=True)\n"
-        "(skill / 'SKILL.md').write_text('# greeter\\n')\n"
-    )
-    client = _ScriptedClient(
-        [
-            _response(
-                DummyMessage(
-                    tool_calls=[DummyToolCall("ipython", {"code": write_skill})]
-                )
-            ),
-            RuntimeError("model failed"),
-            _response(DummyMessage(content="done")),
-        ]
-    )
-    engine = RLMEngine(
-        client=client,  # type: ignore[arg-type]
-        session=session,
-        runtime_config=_config(),
-    )
-    try:
-        with pytest.raises(RuntimeError, match="model failed"):
-            await engine.prompt("write a skill")
-        result = await engine.prompt("again")
-    finally:
-        await engine.aclose()
-
-    def notices(call: dict) -> list[str]:
-        return [
-            str(m.get("content"))
-            for m in call["messages"]
-            if '<runtime_event kind="skills">' in str(m.get("content"))
-        ]
-
-    line = f"- greeter: (file: {root / 'greeter' / 'SKILL.md'})"
-    assert result.answer == "done"
-    # The failed turn's notice is rolled back with its context, so the next turn
-    # announces the skill again, once.
-    assert [line in n for n in notices(client.calls[1])] == [True]
-    assert all(
-        "write a skill" not in str(m.get("content"))
-        for m in client.calls[2]["messages"]
-    )
-    assert [line in n for n in notices(client.calls[2])] == [True]
-
-
-async def test_staircase_rolls_up_branch_summaries(session):
-    client = _ScriptedClient(
-        [
-            _work(),
-            _response(DummyMessage(content="branch one")),
-            _work(),
-            _response(DummyMessage(content="branch two")),
-            _response(DummyMessage(content="branches one and two")),
-            _work(),
-            _response(DummyMessage(content="branch three")),
-            _response(DummyMessage(content="done")),
-        ]
-    )
-    engine = RLMEngine(
-        client=client,  # type: ignore[arg-type]
-        session=session,
-        runtime_config=_config(summarize_at_tokens=100, compaction_fanout=2),
-    )
-    try:
-        result = await engine.run("task")
-    finally:
-        engine.close()
-
-    assert result.answer == "done"
-    assert engine._metrics.num_compactions == 3
-    assert engine._own_turns == 4
-
-    rollup_call = client.calls[4]
-    assert rollup_call["tool_choice"] == "none"
-    assert rollup_call["messages"][0]["role"] == "system"
-    assert rollup_call["messages"][1]["content"].startswith(ROLLUP_PROMPT)
-    assert "[tier 1 | branch 0" in rollup_call["messages"][1]["content"]
-    assert "branch two" in rollup_call["messages"][1]["content"]
-
-    staircase = session.messages[2]["content"]
-    assert staircase.startswith(
-        '<runtime_event kind="compaction">\n' + STAIRCASE_FRAMING
-    )
-    assert staircase.index("[tier 2 | branches 0-1") < staircase.index(
-        "[tier 1 | branch 2"
-    )
-    assert "branches one and two" in staircase
-    assert "branch three" in staircase
-    assert "branch one\n" not in staircase
-    assert "hist.blocks" in staircase
-
-    ledger = await history(session.dir)
-    blocks = ledger.blocks
-    # A rollup is sealed, and logged, before the compaction that triggered it.
-    assert [(b["tier"], *b["branches"]) for b in blocks] == [
-        (1, 0, 1),
-        (2, 0, 2),
-        (1, 1, 2),
-        (1, 2, 3),
-    ]
-    first, rollup, second, third = blocks
-    assert first["messages"][0] == 1
-    assert first["windows"] == [0, 0]
-    assert first["turns"] == [0, 0]
-    # The compaction message sits between consecutive branches.
-    assert second["messages"][0] == first["messages"][1] + 2
-    assert third["messages"][0] == second["messages"][1] + 2
-    assert third["turns"] == [2, 2]
-    assert rollup["messages"] == [first["messages"][0], second["messages"][1]]
-    assert rollup["windows"] == [0, 1]
-    assert rollup["summary"] == "branches one and two"
-    assert (
-        ledger.expand(rollup)
-        == ledger.messages[first["messages"][0] : second["messages"][1] + 1]
-    )
-    assert ledger.expand(0) == ledger.expand(first)
-    assert ledger.expand(-1)[0] == ledger.messages[third["messages"][0]]
-    for block in blocks:
-        assert block["request_id"]
-    rollup_record = next(e for e in ledger.events if e["type"] == "rollup")
-    assert rollup_record["usage"] == {"prompt_tokens": 1, "completion_tokens": 1}
-    compactions = [e for e in ledger.events if e["type"] == "compaction"]
-    assert [c["rollups_sealed"] for c in compactions] == [[], [[2, 0, 2]], []]
-
-    edges = engine._semantic_edges.snapshot()["edges"]
-    compaction_edges = [e for e in edges if e["type"] == "compaction"]
-    assert len(compaction_edges) == 3
-    assert compaction_edges[1]["source_request_id"] == second["request_id"]
-    rollup_edges = [e for e in edges if e["target_request_id"] == rollup["request_id"]]
-    assert [e["type"] for e in rollup_edges] == ["compaction_attempt"]
-    assert (
-        rollup_edges[0]["source_request_id"] == compaction_edges[0]["target_request_id"]
-    )
-
-
-async def test_failed_rollup_keeps_finer_blocks(session):
-    client = _ScriptedClient(
-        [
-            _work(),
-            _response(DummyMessage(content="branch one")),
-            _work(),
-            _response(DummyMessage(content="branch two")),
-            _response(DummyMessage(tool_calls=[DummyToolCall("ipython", {})])),
-            _response(DummyMessage(tool_calls=[DummyToolCall("ipython", {})])),
-            _response(DummyMessage(content="done")),
-        ]
-    )
-    engine = RLMEngine(
-        client=client,  # type: ignore[arg-type]
-        session=session,
-        runtime_config=_config(
-            summarize_at_tokens=100, compaction_fanout=2, max_compaction_attempts=2
-        ),
-    )
-    try:
-        result = await engine.run("task")
-    finally:
-        engine.close()
-
-    assert result.answer == "done"
-    assert engine._metrics.num_compactions == 2
-    staircase = session.messages[2]["content"]
-    assert staircase.index("[tier 1 | branch 0") < staircase.index("[tier 1 | branch 1")
-    assert "branch one" in staircase and "branch two" in staircase
-    assert engine._staircase.unsealed() == [(2, 0, 2)]
-    ledger = await history(session.dir)
-    assert [b["tier"] for b in ledger.blocks] == [1, 1]
-    assert ledger.events[-1]["type"] != "rollup"
-
-
-async def test_rollup_calls_share_one_budget_per_compaction(session):
-    refused = _response(DummyMessage(tool_calls=[DummyToolCall("ipython", {})]))
-    client = _ScriptedClient(
-        [
-            _work(),
-            _response(DummyMessage(content="branch one")),
-            _work(),
-            _response(DummyMessage(content="branch two")),
-            refused,
-            refused,
-            _work(),
-            _response(DummyMessage(content="branch three")),
-            refused,
-            refused,
-            _work(),
-            _response(DummyMessage(content="branch four")),
-            _response(DummyMessage(content="branches three and four")),
-            refused,
-            _response(DummyMessage(content="done")),
-        ]
-    )
-    engine = RLMEngine(
-        client=client,  # type: ignore[arg-type]
-        session=session,
-        runtime_config=_config(
-            summarize_at_tokens=100, compaction_fanout=2, max_compaction_attempts=2
-        ),
-    )
-    try:
-        result = await engine.run("task")
-    finally:
-        engine.close()
-
-    assert result.answer == "done"
-    assert engine._metrics.num_compactions == 4
-    # The fresh range is rolled up before the one that keeps failing, and the
-    # second call of the budget goes to the retry.
-    assert [block.key for block in engine._staircase.segments()] == [
-        (1, 0, 1),
-        (1, 1, 2),
-        (2, 2, 4),
-    ]
-    assert engine._staircase.unsealed() == [(2, 0, 2)]
-    rollup_calls = [
-        call
-        for call in client.calls
-        if call["messages"][-1]["content"].startswith(ROLLUP_PROMPT)
-    ]
-    assert len(rollup_calls) == 6
-    ledger = await history(session.dir)
-    compactions = [e for e in ledger.events if e["type"] == "compaction"]
-    assert [c["rollups_sealed"] for c in compactions] == [[], [], [], [[2, 2, 4]]]
-
-
-async def test_rollback_restores_staircase(session):
-    client = _ScriptedClient(
-        [
-            _work(),
-            _response(DummyMessage(content="branch one")),
-            _response(DummyMessage(content="done")),
-            _work(),
-            _response(DummyMessage(content="branch two")),
-            RuntimeError("boom"),
-            _work(),
-            _response(DummyMessage(content="branch two again")),
-            _response(DummyMessage(content="done again")),
-        ]
-    )
-    engine = RLMEngine(
-        client=client,  # type: ignore[arg-type]
-        session=session,
-        runtime_config=_config(summarize_at_tokens=100, compaction_fanout=5),
-    )
-    try:
-        await engine.prompt("task")
-        assert engine._staircase.branch_count == 1
-        branch_start = (engine._branch_first_index, engine._branch_first_window)
-        pinned = engine._pinned_prompt
-        assert pinned is not None and pinned[1]["content"] == "task"
-        with pytest.raises(RuntimeError, match="boom"):
-            await engine.prompt("more")
-        assert engine._staircase.branch_count == 1
-        assert (engine._branch_first_index, engine._branch_first_window) == branch_start
-        assert engine._pinned_prompt == pinned
-        result = await engine.prompt("more again")
-    finally:
-        await engine.aclose()
-
-    assert result.answer == "done again"
-    assert engine._pinned_prompt[1]["content"] == "more again"
-    blocks = [block.key for block in engine._staircase.segments()]
-    assert blocks == [(1, 0, 1), (1, 1, 2)]
-    assert engine._staircase.blocks[(1, 1, 2)].summary == "branch two again"
-    ledger = await history(session.dir)
-    assert [(b["tier"], *b["branches"], b["summary"]) for b in ledger.blocks] == [
-        (1, 0, 1, "branch one"),
-        (1, 1, 2, "branch two again"),
-    ]
-    assert sum(1 for e in ledger.events if e["type"] == "compaction") == 3
-
-
-def test_select_tail_fits_budget_and_opens_with_a_call():
-    messages = [
-        {"role": "system", "content": "system"},
-        {"role": "user", "content": "task"},
-        {"role": "assistant", "content": "a" * 40},
-        {"role": "tool", "content": "r" * 40},
-        {"role": "assistant", "content": "b" * 40},
-        {"role": "tool", "content": "q" * 40},
-    ]
-    indices = [0, 1, 2, 3, 4, 5]
-
-    assert select_tail(messages, indices, 1, 10_000) == 2
-    assert select_tail(messages, indices, 1, 40) == 4
-    assert select_tail(messages, indices, 1, 0) == 6
-    # The branch's first message is never part of the tail.
-    assert select_tail(messages, indices, 4, 10_000) == 6
-    assert select_tail(messages, indices, 3, 10_000) == 4
-
-
-@pytest.mark.parametrize("tail_tokens", [12_000, 0])
-async def test_compaction_keeps_recent_messages_verbatim(session, tail_tokens):
-    client = _ScriptedClient(
-        [
-            _work(prompt_tokens=50_000),
-            _response(DummyMessage(content="branch one")),
-            _work(prompt_tokens=50_000),
-            _response(DummyMessage(content="branch two")),
-            _response(DummyMessage(content="done")),
-        ]
-    )
-    engine = RLMEngine(
-        client=client,  # type: ignore[arg-type]
-        session=session,
-        runtime_config=_config(
-            summarize_at_tokens=40_000, compaction_tail_tokens=tail_tokens
-        ),
-    )
-    try:
-        result = await engine.run("task")
-    finally:
-        engine.close()
-
-    assert result.answer == "done"
-    assert engine._metrics.num_compactions == 2
-    ledger = await history(session.dir)
-    seeds = [
-        e["message_indices"] for e in ledger.events if e["type"] == "context_window"
-    ]
-    compactions = [e for e in ledger.events if e["type"] == "compaction"]
-    first, second = ledger.blocks
-    # Ledger indices: 0 system, 1 task, 2 call, 3 result, 4 staircase, 5 call,
-    # 6 result, 7 staircase.
-    assert seeds[0] == []
-    if tail_tokens:
-        # The task prompt, the assistant call and its result keep their indices in
-        # the new window.
-        assert seeds[1] == [0, 1, 4, 2, 3]
-        assert [m["role"] for m in ledger.windows[1].messages[:5]] == [
-            "system",
-            "user",
-            "user",
-            "assistant",
-            "tool",
-        ]
-        assert ledger.windows[1].messages[1] == ledger.windows[0].messages[1]
-        assert compactions[0]["tail_message_indices"] == [2, 3]
-        # The pinned prompt and the tail both stay, so nothing was dropped.
-        assert compactions[0]["dropped_chars"] == 0
-        assert first["messages"] == [1, 1]
-        assert second["messages"] == [2, 4]
-        assert seeds[2] == [0, 1, 7, 5, 6]
-        assert (
-            "remain in context verbatim" in client.calls[1]["messages"][-1]["content"]
-        )
-        assert "do not restate it" in client.calls[1]["messages"][-1]["content"]
-    else:
-        assert seeds[1] == [0, 1, 4]
-        assert compactions[0]["tail_message_indices"] == []
-        assert first["messages"] == [1, 3]
-        assert second["messages"] == [5, 6]
-        assert seeds[2] == [0, 1, 7]
-        assert (
-            "remain in context verbatim"
-            not in client.calls[1]["messages"][-1]["content"]
-        )
-
-
-async def test_oversized_prompt_is_referenced_instead_of_pinned(session):
-    client = _ScriptedClient(
-        [
-            _work(prompt_tokens=50_000),
-            _response(DummyMessage(content="branch one")),
-            _response(DummyMessage(content="done")),
-        ]
-    )
-    engine = RLMEngine(
-        client=client,  # type: ignore[arg-type]
-        session=session,
-        runtime_config=_config(
-            summarize_at_tokens=40_000,
-            compaction_tail_tokens=0,
-            compaction_prompt_tokens=8,
-        ),
-    )
-    try:
-        result = await engine.run("a task far longer than eight tokens allow to pin")
-    finally:
-        engine.close()
-
-    assert result.answer == "done"
-    ledger = await history(session.dir)
-    seeds = [
-        e["message_indices"] for e in ledger.events if e["type"] == "context_window"
-    ]
-    assert seeds[1] == [0, 4]
-    staircase = ledger.windows[1].messages[1]["content"]
-    assert prompt_pointer_note(1) in staircase
-    assert PINNED_PROMPT_NOTE not in staircase
-    compaction = next(e for e in ledger.events if e["type"] == "compaction")
-    assert compaction["pinned_prompt_index"] is None
-    # The prompt left the window along with the call and its result.
-    assert compaction["dropped_chars"] > len(
-        "a task far longer than eight tokens allow to pin"
-    )
-    assert "do not restate it" not in client.calls[1]["messages"][-1]["content"]
 
 
 @pytest.mark.parametrize("prompt_tokens", [129229, 129614])
@@ -1546,3 +982,113 @@ async def test_hollowed_input_falls_back_to_last_good_snapshot(session):
         assert len(client.calls) == 3
     finally:
         engine.close()
+
+
+def _work(prompt_tokens: int = 200) -> DummyResponse:
+    return _response(
+        DummyMessage(tool_calls=[DummyToolCall("ipython", {"code": "print(1)"})]),
+        prompt_tokens=prompt_tokens,
+    )
+
+
+async def test_compaction_preserves_skills_announced_after_the_prompt(
+    session, tmp_path, monkeypatch
+):
+    root = tmp_path / "skills"
+    monkeypatch.setattr("rlm.engine.SKILLS_ROOT", root)
+    write_skill = (
+        "from pathlib import Path\n"
+        f"skill = Path({str(root)!r}) / 'greeter'\n"
+        "skill.mkdir(parents=True)\n"
+        "(skill / 'SKILL.md').write_text("
+        "'---\\nname: greeter\\ndescription: Greet people by name\\n---\\n')\n"
+    )
+    client = _ScriptedClient(
+        [
+            _response(
+                DummyMessage(
+                    tool_calls=[DummyToolCall("ipython", {"code": write_skill})]
+                )
+            ),
+            _work(prompt_tokens=50_000),
+            _response(DummyMessage(content="branch summary")),
+            _response(DummyMessage(content="done")),
+        ]
+    )
+    engine = RLMEngine(
+        client=client,  # type: ignore[arg-type]
+        session=session,
+        runtime_config=_config(summarize_at_tokens=40_000),
+    )
+    try:
+        result = await engine.run("task")
+    finally:
+        engine.close()
+
+    line = f"- greeter: Greet people by name (file: {root / 'greeter' / 'SKILL.md'})"
+    assert result.answer == "done"
+    assert engine._metrics.num_compactions == 1
+    assert "- greeter:" not in client.calls[0]["messages"][0]["content"]
+    assert line in client.calls[1]["messages"][-1]["content"]
+    checkpoint = client.calls[2]["messages"][-1]["content"]
+    assert (
+        "Preserve these skills, added after the system prompt was built" in checkpoint
+    )
+    assert line in checkpoint
+    # Announced once: the compacted window carries the skill in its summary and gets
+    # no second notice.
+    final = [str(m.get("content")) for m in client.calls[3]["messages"]]
+    assert sum('<runtime_event kind="skills">' in c for c in final) == 0
+
+
+async def test_failed_turn_rolls_back_a_skill_notice_and_resends_it(
+    session, tmp_path, monkeypatch
+):
+    root = tmp_path / "skills"
+    monkeypatch.setattr("rlm.engine.SKILLS_ROOT", root)
+    write_skill = (
+        "from pathlib import Path\n"
+        f"skill = Path({str(root)!r}) / 'greeter'\n"
+        "skill.mkdir(parents=True)\n"
+        "(skill / 'SKILL.md').write_text('# greeter\\n')\n"
+    )
+    client = _ScriptedClient(
+        [
+            _response(
+                DummyMessage(
+                    tool_calls=[DummyToolCall("ipython", {"code": write_skill})]
+                )
+            ),
+            RuntimeError("model failed"),
+            _response(DummyMessage(content="done")),
+        ]
+    )
+    engine = RLMEngine(
+        client=client,  # type: ignore[arg-type]
+        session=session,
+        runtime_config=_config(),
+    )
+    try:
+        with pytest.raises(RuntimeError, match="model failed"):
+            await engine.prompt("write a skill")
+        result = await engine.prompt("again")
+    finally:
+        await engine.aclose()
+
+    def notices(call: dict) -> list[str]:
+        return [
+            str(m.get("content"))
+            for m in call["messages"]
+            if '<runtime_event kind="skills">' in str(m.get("content"))
+        ]
+
+    line = f"- greeter: (file: {root / 'greeter' / 'SKILL.md'})"
+    assert result.answer == "done"
+    # The failed turn's notice is rolled back with its context, so the next turn
+    # announces the skill again, once.
+    assert [line in n for n in notices(client.calls[1])] == [True]
+    assert all(
+        "write a skill" not in str(m.get("content"))
+        for m in client.calls[2]["messages"]
+    )
+    assert [line in n for n in notices(client.calls[2])] == [True]

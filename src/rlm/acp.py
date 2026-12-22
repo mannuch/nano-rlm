@@ -135,9 +135,6 @@ class _LimitsSnapshot(_ContractModel):
     summary_budget_tokens: int = Field(gt=0)
     max_compactions: int | None = Field(default=None, gt=0)
     max_compaction_attempts: int = Field(gt=0)
-    compaction_fanout: int = Field(ge=2)
-    compaction_tail_tokens: int = Field(ge=0)
-    compaction_prompt_tokens: int = Field(ge=0)
     allow_git: bool
     network_guidance: bool
     harness_enabled: bool

@@ -190,18 +190,6 @@ class SkillArgument(_Payload):
     description: str | None = None
 
 
-class BlockRecord(_Payload):
-    """A compaction staircase block as the ledger records it."""
-
-    tier: int = Field(ge=1)
-    branches: tuple[int, int]
-    messages: tuple[int, int]
-    windows: tuple[int, int]
-    turns: tuple[int, int]
-    summary: str
-    request_id: str
-
-
 class EpisodeMetadata(_Payload):
     """What an episode entry records about the session it stands for."""
 
@@ -213,7 +201,6 @@ class EpisodeMetadata(_Payload):
     prompt_tokens: int = Field(ge=0)
     completion_tokens: int = Field(ge=0)
     cwd: str
-    blocks: list[BlockRecord]
     started_at: float
     ended_at: float
 

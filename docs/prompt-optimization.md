@@ -26,12 +26,12 @@ RLM_API_KEY=... RLM_BASE_URL=... uv run --group gepa python scripts/gepa/optimiz
     --max-metric-calls 300
 ```
 
-The first run optimizes `task`, `repl_doctrine`, `delegation_doctrine`, `checkpoint`,
-`rollup` and `staircase_framing` (`--components` selects others). Every proposed
+The first run optimizes `task`, `repl_doctrine`, `delegation_doctrine` and `checkpoint`
+(`--components` selects others). Every proposed
 candidate is checked before any rollout is spent: a text that is empty, longer than its
 allowance (twice the seed text or 1,200 characters, whichever is larger), or missing a
 token the runtime depends on (`components.py`, e.g.
-`hist.expand(` in `history`, `rlm.shell.run` in `runtime_reference`), or mentioning what
+`hist.windows` in `history`, `rlm.shell.run` in `runtime_reference`), or mentioning what
 exists only in these sessions (scoring, checks, the `ANSWER:` format) scores zero with
 feedback naming the problem. The component selector only proposes texts the minibatch
 actually exercised. A run is resumable from its `--run-dir` and ends with

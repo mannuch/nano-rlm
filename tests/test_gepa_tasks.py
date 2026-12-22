@@ -231,7 +231,7 @@ def test_history_expand_ignores_quoting_punctuation(tmp_path: Path):
     question = Question(
         "api", "", "Which functions or methods in", check="history_expand"
     )
-    rollout = _rollout([(4, "hist = await history(); hist.expand(0)")])
+    rollout = _rollout([(4, "hist = await history(); hist.messages[0]")])
     ok, _ = CHECKS["history_expand"](question, rollout, None, tmp_path, 3)
     assert ok
     assert _quoted_words("Which, functions, or, methods, in") == _quoted_words(
@@ -244,18 +244,16 @@ def test_history_expand_ignores_quoting_punctuation(tmp_path: Path):
 
 def test_candidate_guard_names_dropped_tokens():
     seed = {
-        "history": "use `hist.blocks` and `hist.expand(` and `from rlm import history` "
+        "history": "use `hist.messages` and `hist.windows` and `from rlm import history` "
         * 3,
         "task": "Do the task.",
     }
-    seed["history"] += (
-        " hist.messages hist.windows hist.user_messages() history(session_dir="
-    )
+    seed["history"] += " hist.user_messages() history(session_dir="
     assert validate_candidate(seed, seed) == {}
     problems = validate_candidate(
-        {**seed, "history": seed["history"].replace("hist.expand(", "hist.open(")}, seed
+        {**seed, "history": seed["history"].replace("hist.windows", "hist.pages")}, seed
     )
-    assert list(problems) == ["history"] and "`hist.expand(`" in problems["history"]
+    assert list(problems) == ["history"] and "`hist.windows`" in problems["history"]
     assert "too long" not in problems["history"]
     problems = validate_candidate({**seed, "task": "x" * 1_300}, seed)
     assert "more than the 1200 allowed" in problems["task"]

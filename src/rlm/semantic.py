@@ -49,7 +49,6 @@ class _Request:
     session_id: str
     inbound_edges: list[_PendingEdge]
     compaction_id: str | None = None
-    rollup: bool = False
 
 
 @dataclass
@@ -106,19 +105,13 @@ class SemanticEdgeTracker:
         session_id: str,
         *,
         compaction_id: str | None = None,
-        rollup: bool = False,
     ) -> str:
-        """Start a request. A rollup is a compaction side request that merges earlier
-        summaries: it carries the compaction's attempt edge but never becomes the
-        summary request whose output seeds the next window."""
         session = self._sessions[session_id]
-        if rollup and compaction_id is None:
-            raise ValueError("a rollup request belongs to a compaction")
         if compaction_id is not None:
             compaction = self._compactions[compaction_id]
             if compaction.session_id != session_id:
                 raise ValueError("compaction does not belong to session")
-            if compaction.summary_request_id is not None and not rollup:
+            if compaction.summary_request_id is not None:
                 raise ValueError("compaction already has a summary request")
             inbound = []
             if compaction.source_request_id is not None:
@@ -145,12 +138,9 @@ class SemanticEdgeTracker:
 
         request_id = uuid.uuid4().hex
         self._requests[request_id] = _Request(
-            session_id,
-            list(dict.fromkeys(inbound)),
-            compaction_id,
-            rollup,
+            session_id, list(dict.fromkeys(inbound)), compaction_id
         )
-        if compaction_id is not None and not rollup:
+        if compaction_id is not None:
             compaction.summary_request_id = request_id
         return request_id
 

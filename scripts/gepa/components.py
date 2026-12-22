@@ -17,8 +17,6 @@ DEFAULT_COMPONENTS = (
     "repl_doctrine",
     "delegation_doctrine",
     "checkpoint",
-    "rollup",
-    "staircase_framing",
 )
 """``history`` stays opt-in: the reflection model's provider has answered every reflection
 on it with ``finish_reason: content_filter`` and no text."""
@@ -57,8 +55,6 @@ REQUIRED_TOKENS: dict[str, tuple[str, ...]] = {
         "hist.messages",
         "hist.windows",
         "hist.user_messages()",
-        "hist.blocks",
-        "hist.expand(",
         "history(session_dir=",
     ),
     "harness_api": (
@@ -75,8 +71,6 @@ REQUIRED_TOKENS: dict[str, tuple[str, ...]] = {
         "global_=True",
     ),
     "checkpoint": ("Do not call tools",),
-    "rollup": ("Do not call tools",),
-    "staircase_framing": ("oldest first",),
 }
 
 LEAK_PATTERNS: dict[str, str] = {
@@ -122,16 +116,8 @@ ROLES: dict[str, str] = {
     "history": "the 'Conversation history' section: how to read the session ledger",
     "harness_api": "the continual-harness API paragraph inside the harness block",
     "checkpoint": (
-        "the instruction for the side call that summarizes the branch since the last "
-        "compaction; the runtime appends notes about the pinned request and the verbatim tail"
-    ),
-    "rollup": (
-        "the instruction for the side call that merges several consecutive block summaries "
-        "into one; the runtime appends the blocks after it"
-    ),
-    "staircase_framing": (
-        "the sentence(s) that open the compaction message the agent sees after its context "
-        "was compacted, before the block summaries"
+        "the instruction for the side call that summarizes the conversation when the "
+        "context is compacted; the new context starts from that summary"
     ),
 }
 

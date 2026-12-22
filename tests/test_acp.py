@@ -158,9 +158,6 @@ class _Engine:
                 "summary_budget_tokens": 24576,
                 "max_compactions": None,
                 "max_compaction_attempts": 5,
-                "compaction_fanout": 5,
-                "compaction_tail_tokens": 12000,
-                "compaction_prompt_tokens": 4000,
                 "allow_git": False,
                 "network_guidance": False,
                 "harness_enabled": True,
@@ -461,18 +458,13 @@ async def test_depth_limit_is_a_completed_result(session):
 async def test_compaction_counts_seed_prompt(session):
     client = DummyClient([DummyMessage(content="summary")])
     engine = RLMEngine(
-        client=client,
-        session=session,
-        runtime_config=make_runtime_config(
-            policy=ExecutionPolicy(compaction_tail_tokens=0)
-        ),
+        client=client, session=session, runtime_config=make_runtime_config()
     )  # type: ignore[arg-type]
     messages = [
         {"role": "system", "content": "system"},
         {"role": "user", "content": "original prompt"},
         {"role": "assistant", "content": "work"},
     ]
-    session.replace_context(messages, reason="start")
 
     try:
         await engine._compact_branch(messages, turn=0)
