@@ -13,7 +13,7 @@ nano-rlm runs as an [Agent Client Protocol](https://agentclientprotocol.com/) ag
 - **Recursion from Python.** `await rlm.agent.spawn(task=...)` returns a handle to a sub-agent that keeps running across cells. Agents report to their parent's inbox, and the parent waits, steers, reads their history or cancels them.
 - **Supervised background work.** Shell jobs, long-lived services and watches on agents, jobs and paths are owned by a supervisor, so they survive a lost variable or a kernel crash.
 - **Unbounded sessions.** The engine compacts the context when it runs out of room into a staircase of summaries that keeps the whole session at decreasing resolution; the kernel keeps its state and the full history stays readable from Python.
-- **Continual harness.** Prompt notes, memories, skill entries, sub-agent specs and past episodes persist beside the system prompt, written by the agent or by refinement passes, and authored skill packages persist across sessions.
+- **Continual harness.** Prompt notes, memories, skill entries, sub-agent specs and past episodes persist beside the system prompt, written by the agent itself, and authored skill packages persist across sessions.
 - **Tools where they belong.** Native tool calls (`bash`, `edit`, `fetch`), Python tool packages, `SKILL.md` workflows, and MCP servers whose credentials never reach the kernel.
 - **Split execution.** The agent loop and credentials can stay in the harness while the tools run in a separate workspace, over stdio or TCP.
 
@@ -86,7 +86,7 @@ Run it with `uv run python quickstart.py`. The session's ledger lands in `~/.rlm
 | [Context and history](docs/context.md) | Compaction, tool-output truncation, the `messages.jsonl` ledger and reading it back |
 | [Kernel and processes](docs/processes.md) | Timeouts, crash recovery, and which processes outlive a call, a restart or the session |
 | [Split execution](docs/split-execution.md) | Running the tools in a separate workspace, over stdio or TCP |
-| [Continual harness](docs/continual-harness.md) | Durable harness entries, authored skills, refinement passes and episodes |
+| [Continual harness](docs/continual-harness.md) | Durable harness entries the agent writes, authored skills and episodes |
 | [Prompt optimization](docs/prompt-optimization.md) | Optimizing the runtime's prompt texts with GEPA |
 
 ## Developing
@@ -114,4 +114,4 @@ the endpoint.
 ## Acknowledgements
 
 - [headlong](https://github.com/laude-institute/headlong) (Laude Institute) for the tiered memory design that the compaction staircase, rollups, and verbatim tail follow: `design/tiered_memory.md` and `bin/recap --context`.
-- [prime-agent](https://github.com/PrimeIntellect-ai/prime-agent) (Prime Intellect) for the continual harness: the prompt/memory/skill/subagent entries, layered stores, refinement passes, and the skill contract that nano-rlm's harness adopts.
+- [prime-agent](https://github.com/PrimeIntellect-ai/prime-agent) (Prime Intellect) for the continual harness: the prompt/memory/skill/subagent entries, layered stores, and the skill contract that nano-rlm's harness adopts.

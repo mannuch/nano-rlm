@@ -20,7 +20,7 @@ Two words come up throughout this section and they are easy to conflate.
 
 Think of the session as a long strip of paper: the ledger (`messages.jsonl`). Every message ever sent to or received from the model is written on it once, in order, and gets a number that never changes. Nothing is ever erased.
 
-A **window** is a frame laid over that strip: the set of messages the model can currently see. When something replaces the model's context (session start, compaction, rollback, or a harness refinement swapping the system prompt) the engine puts down a new frame and gives it the next number. Frames are how the ledger answers "what exactly did the model see at request 57?"
+A **window** is a frame laid over that strip: the set of messages the model can currently see. When something replaces the model's context (session start, compaction or rollback) the engine puts down a new frame and gives it the next number. Frames are how the ledger answers "what exactly did the model see at request 57?"
 
 A **branch** is a stretch of the strip between two compactions: the part of the story that one tier-1 block summarizes. Only compaction ends a branch.
 
@@ -35,17 +35,7 @@ branch   ├──────────── branch 0 ───────�
                                                  ^ compaction
 ```
 
-They differ in two situations. A harness refinement opens a new window without compacting, because the system prompt changed in place while every other message kept its number; the branch keeps going, so a block records a window *range*:
-
-```text
-ledger   0 ─── 1 ─── 2 ─── 3 ─── 9 ─── 4 ─── 5 ─── 6
-         sys  task  call  res   sys'  call  res   ...
-window   ├── window 0 ─────────┤├──── window 1 ────────
-branch   ├──────────────── branch 0 ───────────────────
-                               ^ refinement: new system message (9), same branch
-```
-
-And with the verbatim tail, a window after compaction *starts* with the last few messages of the branch before it. Those messages keep their numbers and belong to the next block, so the blocks tile the strip without gaps:
+They differ when a window opens without compacting, such as a rollback that restores an earlier frame mid-branch: the branch keeps going, so a block records a window *range*. And with the verbatim tail, a window after compaction *starts* with the last few messages of the branch before it. Those messages keep their numbers and belong to the next block, so the blocks tile the strip without gaps:
 
 ```text
 ledger   0 ─── 1 ─── 2 ─── 3 ─── 4 ─── 5 ─── 6 ─── 7
@@ -169,7 +159,7 @@ A command or cell always runs to its end, however much it prints. Its result kee
 Each agent appends its conversation to `messages.jsonl` in its session directory. The ledger serves the agent's own recovery: it is what `history()` reads and what compacted contexts point to. Clients that trace model calls record requests and responses at their own proxy and receive metrics and semantic edges over ACP, independent of this file.
 
 - **Messages.** Message records carry a stable event `id`, a zero-based `message_index` and a `message` with the role, content and tool calls. System messages and installed summaries are recorded; a `compaction` record carries its tier-1 `block` and a `rollup` record each higher-tier block. Checkpoint prompts and raw checkpoint responses are not. A tool result truncated for the context has a separate record linking back through `source_message_index`.
-- **Windows.** A `context_window` record opens a window with a zero-based `window` index, a `reason` (`start`, `compaction`, `rollback`, or `harness` for a [refinement](continual-harness.md#refinement)) and the ordered `message_indices` that seed it. Later records with a `window` field append to it, and closed windows never change. A failed or cancelled prompt rolls back by opening a new window with the restored context, so addresses in the failed window stay valid; a compaction window likewise re-lists the indices of its verbatim tail.
+- **Windows.** A `context_window` record opens a window with a zero-based `window` index, a `reason` (`start`, `compaction` or `rollback`; ledgers from older builds may also hold `harness`, for a refinement that rebuilt the system prompt) and the ordered `message_indices` that seed it. Later records with a `window` field append to it, and closed windows never change. A failed or cancelled prompt rolls back by opening a new window with the restored context, so addresses in the failed window stay valid; a compaction window likewise re-lists the indices of its verbatim tail.
 - **Prompts and turns.** A `user` record begins a prompt attempt, and `prompt_rollback.prompt_id` marks one that failed or was cancelled; its records remain as history. The `turn` field counts loop iterations and is not an index.
 - **Other records.** Lifecycle records such as `kernel_recovery`, child spawns and delivered inbox notifications are in the same file.
 

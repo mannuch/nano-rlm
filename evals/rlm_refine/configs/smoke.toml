@@ -1,5 +1,4 @@
-# Three OpenThoughts TBLite tasks with nano-rlm's auto-refinement on and the TypeSafe
-# judge in shadow mode: the planner decides, the judge's verdict is only recorded.
+# Three OpenThoughts TBLite tasks, to check the harness end to end.
 #
 #   uv run vf-eval @ configs/smoke.toml
 model = "deepseek/deepseek-v4.1-flash"
@@ -7,21 +6,14 @@ num_rollouts = 1
 num_tasks = 3
 
 [env.taskset]
-id = "rlm-refine"
+id = "openthoughts-tblite"
 
 [env.agent.harness]
 id = "rlm-refine"
 version = "1bffd8946ce8c69166fffa48455e8dddfaeb7882"
-forward_env = ["TYPESAFE_API_KEY"]
 
 [env.agent.harness.policy]
 summarize_at_tokens = 25000
-
-[env.agent.harness.harness]
-auto_refine = true
-refine_turn_interval = 8
-refine_cooldown_seconds = 0
-refine_judge = { mode = "shadow" }
 
 [env.agent.runtime]
 type = "prime"

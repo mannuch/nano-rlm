@@ -40,15 +40,7 @@ from acp.schema import (
     TextContentBlock,
     Usage,
 )
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    ValidationError,
-    field_validator,
-    model_validator,
-)
-from typing_extensions import Self
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from rlm.client import ModelTransportError
 from rlm.engine import RLMEngine
@@ -68,8 +60,8 @@ from rlm.skills.search import SearchProvider
 CONTRACT_METADATA_KEY = "ai.prime.rlm/contract-v1"
 SESSION_METADATA_KEY = "ai.prime.rlm/session-v1"
 RUNTIME_METADATA_KEY = "ai.prime.rlm/runtime-v1"
-REFINE_METADATA_KEY = "ai.prime.rlm/refine-v1"
-REFINEMENTS_METADATA_KEY = "ai.prime.rlm/refinements-v1"
+REMOVED_REFINE_METADATA_KEY = "ai.prime.rlm/refine-v1"
+"""Host refinement requests, removed with refinement passes: refused, not ignored."""
 ACP_SEMANTIC_EDGES_METADATA_KEY = "ai.prime.acp/semantic-edges-v1"
 # A run cut short by a limit reports that limit; any other ending is `end_turn`. The
 # exact cause stays in the snapshot's `last_stop_reason`.
@@ -150,11 +142,6 @@ class _LimitsSnapshot(_ContractModel):
     network_guidance: bool
     harness_enabled: bool
     harness_global: bool
-    auto_refine: bool
-    refine_turn_interval: int = Field(gt=0)
-    refine_cooldown_seconds: int = Field(ge=0)
-    max_refinements: int | None = Field(default=None, gt=0)
-    max_refinement_attempts: int = Field(gt=0)
     harness_author_skills: bool
     record_episodes: bool
     prompt_overrides: list[str]
@@ -188,24 +175,6 @@ class _SessionSnapshot(_ContractModel):
     supervisor: _SupervisorSnapshot
     limits: _LimitsSnapshot
     harness: _HarnessSnapshot | None
-
-
-class _RefineRequest(_ContractModel):
-    """``ai.prime.rlm/refine-v1`` on ``session/prompt``: a host-requested refinement."""
-
-    instructions: str | None = None
-    global_: bool = Field(default=False, alias="global")
-    rollback_id: str | None = None
-    review: bool = False
-    """Gate the refinement with the TypeSafe judge; a decline is the answer."""
-    focus: bool = False
-    """Have the TypeSafe judge write the refinement's focus instructions."""
-
-    @model_validator(mode="after")
-    def _rollback_is_unreviewed(self) -> Self:
-        if self.rollback_id is not None and (self.review or self.focus):
-            raise ValueError("a rollback takes no review or focus")
-        return self
 
 
 @dataclass
@@ -346,41 +315,15 @@ def _prompt_text(
         | ResourceContentBlock
         | EmbeddedResourceContentBlock
     ],
-    *,
-    allow_empty: bool = False,
 ) -> str:
     if any(not isinstance(block, TextContentBlock) for block in prompt):
         raise RequestError.invalid_params(
             {"reason": "RLM currently accepts text prompt blocks only"}
         )
     text = "".join(block.text for block in prompt)
-    if not text and not allow_empty:
+    if not text:
         raise RequestError.invalid_params({"reason": "prompt has no text"})
     return text
-
-
-def _refine_request(meta_kwargs: dict[str, Any]) -> dict[str, Any] | None:
-    """The optional host refinement request carried in ``session/prompt`` ``_meta``."""
-    if REFINE_METADATA_KEY not in meta_kwargs:
-        return None
-    try:
-        payload = _RefineRequest.model_validate(meta_kwargs[REFINE_METADATA_KEY])
-    except ValidationError as error:
-        raise RequestError.invalid_params(
-            {
-                "reason": (
-                    f"{REFINE_METADATA_KEY} has invalid fields: "
-                    f"{_validation_fields(error)}"
-                )
-            }
-        ) from error
-    return {
-        "instructions": payload.instructions,
-        "global_": payload.global_,
-        "rollback_id": payload.rollback_id,
-        "review": payload.review,
-        "focus": payload.focus,
-    }
 
 
 class RLMACPAgent(Agent):
@@ -467,27 +410,19 @@ class RLMACPAgent(Agent):
         if state is None:
             raise RequestError.resource_not_found(session_id)
 
-        refine = _refine_request(kwargs)
-        if refine is not None and not state.engine.runtime_config.harness.enabled:
-            raise RequestError.invalid_params(
-                {"reason": f"{REFINE_METADATA_KEY} requires an enabled harness"}
-            )
-        if (
-            refine is not None
-            and (refine["review"] or refine["focus"])
-            and state.engine.runtime_config.harness.refine_judge is None
-        ):
+        if REMOVED_REFINE_METADATA_KEY in kwargs:
             raise RequestError.invalid_params(
                 {
-                    "reason": f"{REFINE_METADATA_KEY} review or focus by TypeSafe "
-                    "requires harness.refine_judge"
+                    "reason": f"{REMOVED_REFINE_METADATA_KEY} is no longer supported: "
+                    "refinement passes were removed; agents write harness entries "
+                    "with rlm.harness"
                 }
             )
-        text = _prompt_text(prompt, allow_empty=refine is not None)
+        text = _prompt_text(prompt)
         async with state.lock:
             if state.closing:
                 raise RequestError.resource_not_found(session_id)
-            task = asyncio.create_task(state.engine.prompt(text, refine=refine))
+            task = asyncio.create_task(state.engine.prompt(text))
             state.prompt_task = task
             try:
                 result = await asyncio.shield(task)
@@ -617,10 +552,7 @@ class RLMACPAgent(Agent):
                 state.delivery_task.cancel()
             async with state.lock:
                 await state.engine.aclose()
-            return {
-                **_session_metadata(state),
-                REFINEMENTS_METADATA_KEY: state.engine.refinement_records,
-            }
+            return _session_metadata(state)
         finally:
             if self._sessions.get(session_id) is state:
                 self._sessions.pop(session_id)

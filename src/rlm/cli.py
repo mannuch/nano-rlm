@@ -30,7 +30,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=(
             "Select episodes by age and/or count and print what would be removed; "
             "pass --apply to remove them. The prune is recorded in the store's "
-            "refinements with a snapshot of every removed entry."
+            "change log with a snapshot of every removed entry."
         ),
     )
     prune.add_argument(
@@ -86,9 +86,7 @@ def _prune(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         print("Dry run: pass --apply to remove them.")
         return 0
     result = prune_episodes(store, selected)
-    print(
-        f"Recorded as refinement {result.id}; {total - len(selected)} episode(s) remain."
-    )
+    print(f"Recorded as change {result.id}; {total - len(selected)} episode(s) remain.")
     return 0
 
 

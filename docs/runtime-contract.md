@@ -8,7 +8,7 @@ nano-rlm is configured by its client, once per session, through one versioned ob
 
 1. `initialize` returns `ai.prime.rlm/contract-v1: true` in its response `_meta`. Clients must require it. The same `_meta` advertises steering (`steering.supported`) and split execution (`ai.prime.rlm/execution-v1`, with its transports and tools).
 2. `session/new` carries one complete `ai.prime.rlm/runtime-v1` object in its `_meta`. Nullable and disabled values are sent explicitly as `null` or empty collections. Missing, partial, unknown or unsupported contracts are rejected.
-3. `session/prompt` runs a turn. Repeated prompts continue the same conversation and the same live kernel. Cancelling a turn leaves the session available for the next prompt. Its `_meta` may carry `ai.prime.rlm/refine-v1` to request a [refinement pass](continual-harness.md#refinement) before the turn.
+3. `session/prompt` runs a turn. Repeated prompts continue the same conversation and the same live kernel. Cancelling a turn leaves the session available for the next prompt. Refinement passes were removed: a prompt whose `_meta` carries `ai.prime.rlm/refine-v1` is refused rather than run without it.
 4. `session/close` tears down the agent tree and returns the final [session snapshot](#session-snapshot).
 
 The agent accepts text prompts, and stdio or streamable-HTTP MCP servers (with HTTP headers) in `session/new`. It does not advertise `session/load`: a live Python kernel cannot be rebuilt after the process exits, so a client keeps the process alive for the session's lifetime.
@@ -79,7 +79,7 @@ With `training_mode` enabled, an empty reply with a normal stop and no tool call
 
 The guide distinguishes Python state from supervisor-owned resources and explains waiting, completion, history, jobs and subscriptions. Delegation guidance appears only when IPython and recursion are both available.
 
-`prompt_overrides` replaces named runtime texts for every engine in the tree. The names are the keys of `rlm.prompt.DEFAULT_PROMPTS`: the system prompt's `task` line and the `repl_doctrine` and `delegation_doctrine` paragraphs; the reference sections they sit in (`runtime_reference`, `delegation_reference`, `history`, `harness_api`); the compaction texts `checkpoint`, `rollup` and `staircase_framing`; and the refinement planning text `refine`. Unknown names and empty texts are rejected, as is a text that drops a marker the runtime fills in (`<repl_doctrine>` inside `runtime_reference`, `%(scope_policy)s` in `refine`, ...). `system_prompt_path` still replaces the task role entirely. The `session/close` snapshot lists the overridden names under `limits.prompt_overrides`. [Prompt optimization](prompt-optimization.md) searches for better texts.
+`prompt_overrides` replaces named runtime texts for every engine in the tree. The names are the keys of `rlm.prompt.DEFAULT_PROMPTS`: the system prompt's `task` line and the `repl_doctrine` and `delegation_doctrine` paragraphs; the reference sections they sit in (`runtime_reference`, `delegation_reference`, `history`, `harness_api`); and the compaction texts `checkpoint`, `rollup` and `staircase_framing`. Unknown names and empty texts are rejected, as is a text that drops a marker the runtime fills in (`<repl_doctrine>` inside `runtime_reference`, `<delegation_doctrine>` inside `delegation_reference`). `system_prompt_path` still replaces the task role entirely. The `session/close` snapshot lists the overridden names under `limits.prompt_overrides`. [Prompt optimization](prompt-optimization.md) searches for better texts.
 
 ## Steering
 
@@ -89,7 +89,7 @@ An optional `messageId` deduplicates retries within the session; reusing an ID w
 
 ## Session snapshot
 
-Prompt responses and the `session/close` response carry one credential-free snapshot under `ai.prime.rlm/session-v1`: the session ID and last stop reason, the model, turns, cumulative token usage, metrics (compactions, sub-agent calls, programmatic tool calls, ...), supervisor counters and the effective limits, and per-scope harness entry counts under `harness`. The `session/close` snapshot is authoritative. The `session/close` response also lists the session's refinement passes (applied or declined, with any judge verdict) under `ai.prime.rlm/refinements-v1`.
+Prompt responses and the `session/close` response carry one credential-free snapshot under `ai.prime.rlm/session-v1`: the session ID and last stop reason, the model, turns, cumulative token usage, metrics (compactions, sub-agent calls, programmatic tool calls, ...), supervisor counters and the effective limits, and per-scope harness entry counts under `harness`. The `session/close` snapshot is authoritative. The metrics include `num_harness_writes` and `num_harness_writes_global`, the entries the agent wrote through `rlm.harness`.
 
 The ACP stop reason says when a limit cut a prompt short; the snapshot's `last_stop_reason` names the exact cause:
 
@@ -102,7 +102,6 @@ The ACP stop reason says when a limit cut a prompt short; the snapshot's `last_s
 | `compaction_failed` | A compaction failed with the context full | `max_tokens` |
 | `format_violation` | The final summary response was unusable, or a reply ended empty in training mode | `end_turn` |
 | `cancelled` | The client cancelled the prompt | `cancelled` |
-| `refined` | A host [refinement](continual-harness.md#refinement) with an empty prompt was the whole turn | `end_turn` |
 
 ## Tracing headers
 
@@ -118,8 +117,6 @@ Each call also carries a private `X-ACP-Model-Request-ID`. Responses publish spa
 | `agent_message` | A delivered instruction, or an inbox event the agent explicitly read; an unread count alone creates none |
 | `compaction` | A compaction call, sourced from the branch summary |
 | `compaction_attempt` | Each summary or rollup call of a compaction, from the request that triggered it |
-| `refinement_attempt` | Each planning call of a refinement pass, from the last work request |
-| `refinement` | An applied refinement plan into the next work request |
 | `format_violation` | The terminal unusable summary; retained for zero-reward training |
 
 `X-ACP-Agent-Session-ID`, also on every call, names the calling agent's session in the tree: the root's is the ACP session, each sub-agent's its own. A session-affinity router can key on it to keep each agent's growing prefix on one engine without pinning a whole tree, whose agents run concurrently, to that engine.

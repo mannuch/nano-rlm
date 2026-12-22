@@ -15,13 +15,6 @@ stores read-only alongside its own. The contract's `harness` object controls the
   "max_prompt_entries_per_kind": 6,
   "max_prompt_content_chars": 180,
   "max_prompt_refinements": 5,
-  "auto_refine": false,
-  "auto_refine_review": "judge",
-  "refine_turn_interval": 12,
-  "refine_cooldown_seconds": 300,
-  "max_refinements": null,
-  "max_refinement_attempts": 3,
-  "refine_judge": null,
   "author_skills": false,
   "record_episodes": false
 }
@@ -30,8 +23,8 @@ stores read-only alongside its own. The contract's `harness` object controls the
 `global_dir` names a store shared across sessions; `null` (the default) keeps every session
 hermetic. The system prompt carries a compact `## Continual harness` block: per-kind counts,
 the most relevant entries within the caps (ranked against the task text when a kind
-overflows) and recent refinement events. Entries are displayed as `[local:id]`,
-`[ancestor:id]` or `[global:id]`.
+overflows) and the most recent change notes (`max_prompt_refinements` of them). Entries are
+displayed as `[local:id]`, `[ancestor:id]` or `[global:id]`.
 
 Inside the kernel, `rlm.harness` is the synchronous Python API:
 
@@ -90,7 +83,7 @@ validated whenever an entry is created, updated, restored or loaded from disk:
 | `path` | `str` | grouping facet, default `general`; not a filesystem path |
 | `scope` | `local` \| `global` | the store the entry lives in |
 | `reference`, `arguments`, `metadata` | `dict` | payloads, see below |
-| `source` | `str` | `agent`, `refinement` or `engine` |
+| `source` | `str` | `agent` or `engine` (`refinement` in stores written by older builds) |
 | `created_at`, `updated_at`, `version` | | maintained by the store |
 
 | kind | payload | model |
@@ -103,8 +96,7 @@ validated whenever an entry is created, updated, restored or loaded from disk:
 Payload models keep unknown keys, so a store written by a newer build still loads, and
 fill in optional ones, so `entry.reference["call_pattern"]` is always present on a skill.
 A violation raises `ValueError` naming the field (`arguments.queries: Input should be a
-valid dictionary ...`) from the kernel API, is reported per edit by a refinement pass, and
-fails `load()` with the store path and entry id when a state file is inconsistent.
+valid dictionary ...`) from the kernel API and fails `load()` with the store path and entry id when a state file is inconsistent.
 
 ## Skill entries versus Python tools
 
@@ -116,26 +108,22 @@ Python tool, and a harness `skill` entry is a skill kept as harness state:
 | --------------- | ------------------------------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | What it is      | A Python package installed into rlm's venv | A Python package under `$RLM_HOME/skills`, on `sys.path`      | A JSON record in `harness_state.json`                                                                                   |
 | Contains        | Code: `async def run(...)`                 | Code: `async def run(...)`                                    | Text: title, when/how to call something, a `reference` (`import`, `callable`, `call_pattern`) and an `arguments` schema |
-| Created by      | A human, via `install.sh` at image build   | The agent, mid-session, by writing files                      | The agent (`h.create_skill(...)`) or the refinement pass                                                                |
+| Created by      | A human, via `install.sh` at image build   | The agent, mid-session, by writing files                      | The agent, with `h.create_skill(...)`                                                                                   |
 | Lives           | The venv; every session                    | `$RLM_HOME/skills/<name>/`; sessions sharing `RLM_HOME`       | One store: session-local, an ancestor's, or global                                                                      |
 | The kernel sees | `await websearch(...)`                     | `await greeter(...)`                                          | Nothing executable; it is rendered into the system prompt                                                               |
-| Refinement can  | Never touch it                             | Never touch it                                                | Create, update, delete, roll back                                                                                       |
 
 The relationship is pointer to target. An entry's `reference.import` names a module that
 must already be importable (an installed Python tool, an authored skill's tool, a
-built-in Python tool from the contract's `skills` list, or `rlm` itself); apply-time validation rejects an entry that points anywhere else. The
+built-in Python tool from the contract's `skills` list, or `rlm` itself); a kernel write that points anywhere else raises `ValueError`. The
 entry adds what code cannot carry: when this call is the right move, which arguments
 matter for a kind of task, gotchas learned from use. One package can be described by
 several entries, and a package with no entry is still callable, just not surfaced as a
 routing hint.
 
-The split gives the two layers different lifecycles. Packages are code, so they go
-through the main loop: the agent writes them, `load_skills()` imports them, it tests
-them, and mistakes are observed and iterated on. Refinement, a one-shot JSON proposal
-with `before`/`after` snapshots, is kept away from them because a file write cannot be
-undone by replaying a snapshot and a side model call should not mint code that
-auto-executes in future sessions. Entries are state, so they go through refinement:
-small, validated, snapshotted, reversible; a wrong one costs a bad hint in the prompt,
+The split gives the two layers different lifecycles. Packages are code: the agent writes
+them, `load_skills()` imports them, it tests them, and mistakes are observed and iterated
+on. Entries are state: small, validated, and recorded with a `before`/`after` snapshot
+(see [Writing entries](#writing-entries)); a wrong one costs a bad hint in the prompt,
 not a broken kernel. The typical arc is: notice a repeated procedure, write a package,
 `load_skills` and test it, record a `skill` entry pointing at it; future sessions see the
 entry in their system prompt with the package already pre-imported.
@@ -168,13 +156,12 @@ reloads and rebinds it exactly as kernel start does and returns `{name: reason}`
 
 The `## Skills` catalog scans the root each time a system prompt is built, so a skill
 written mid-session, with `name` and `description` frontmatter, is listed for sub-agents
-spawned afterwards, for later sessions, and for the authoring agent once a refinement
-rebuilds its prompt. Until then, every running agent is told at its next model step: a
-`<runtime_event kind="skills">` lists each skill added after its prompt was built, once,
-in the catalog's line format. With `author_skills` on, it also says that a tool another
-agent wrote is bound with `load_skills`. Compaction keeps the announced skills in the
-continuation summary until the prompt is rebuilt. The prompt is not rebuilt just to list
-them, which would discard the prompt cache.
+spawned afterwards and for later sessions. Running agents are told at their next model
+step instead: a `<runtime_event kind="skills">` lists each skill added after their prompt
+was built, once, in the catalog's line format. With `author_skills` on, it also says that a
+tool another agent wrote is bound with `load_skills`. Compaction keeps the announced skills
+in the continuation summary. The prompt is not rebuilt just to list them, which would
+discard the prompt cache.
 A package that `install.sh` installed from the root, editable from its own folder, is an
 installed Python tool rather than an authored one: it is pre-imported from the venv,
 `load_skills` declines to rebind it, and edits take effect at the next kernel start. A
@@ -183,120 +170,33 @@ never loaded as a package.
 
 `author_skills` is off by default, and no authored packages load.
 
-## Refinement
+## Writing entries
 
-Refinement is a side model call, like compaction: the live conversation is extended with
-one user message asking for a JSON proposal of create/update/delete edits, the proposal is
-validated and applied under the store's lock, the system prompt is rebuilt in place (a new
-`context_window` with `reason="harness"` that keeps every other message index), and a
-`<runtime_event kind="refinement">` notice tells the model what changed. Rejected edits
-(unknown module in a `skill` reference, edits to the base system prompt, entries that
-changed while planning, …) are recorded with an error and the rest still apply. Each
-store's `refinements.jsonl` holds one full result per pass with per-edit `before`/`after`
-snapshots; a rollback replays those snapshots in reverse and needs no model call.
+The agent keeps its own harness: nothing writes entries for it. It writes them from the
+kernel with the `h.*` API (`create_*`, `update_*`, `delete_*`, `global_=True` for the
+global store), and the system prompt's harness section says so.
 
-The planning call also decides whether to refine at all: a proposal with an empty `edits`
-array declines the pass. A declined pass changes nothing (no store write, no rebuilt
-window, no `refinement` edge) and is recorded as a `refinement_declined` ledger record with
-the planner's rationale; only a kernel-requested pass tells the model, in context. An
-applied pass is a `refinement` record. Both records carry the `trigger`, any compaction
-`blocks` behind the pass and, when the TypeSafe judge ran, its verdict under `judge`.
+- **When an entry takes effect.** The system prompt is built once, when the session
+  starts, and is never rebuilt mid-session. An entry written during a session reaches
+  sub-agents spawned afterwards (they read their ancestors' stores) and, in the global
+  store, later sessions. The writing agent reads current entries with `h.overview()`,
+  `h.search()` or `h.get()`.
+- **Skill references are checked.** A `skill` entry must name a module the agent's kernel
+  can import: an installed Python tool, an authored skill's tool, a built-in Python tool
+  from the contract's `skills` list, or `rlm`. Anything else raises `ValueError`.
+- **Every write is recorded.** Each `create`, `update` or `delete` appends one record to
+  the target store's `refinements.jsonl` with `trigger: "agent"`, a `summary` such as
+  `create memory:project_venv`, and the entry's `before` and `after` snapshot. A wrong
+  entry can be found there and reverted with `h.update` or `h.delete`.
+- **Change notes.** `h.record_refinement(trigger, changes, evidence=..., outcome=...)`
+  records why a batch of edits was made. These notes, with operator prunes, are the
+  "recent change notes" the harness section lists.
+- **Metrics.** The session snapshot counts the agent's writes in `num_harness_writes`, and
+  those to the global store in `num_harness_writes_global`.
 
-Three triggers, all of which run between model calls and never inside a cell:
-
-- **Kernel**: `await rlm.refine.run(instructions=None, global_=False, rollback_id=None)`
-  returns `{"scheduled": True}` (or a reason) and the pass runs at the next boundary;
-  `await rlm.refine.status()` reports `pending`/`in_flight`.
-- **Host**: `session/prompt` may carry `ai.prime.rlm/refine-v1` in `_meta`:
-  `{"instructions": "...", "global": false, "rollback_id": null, "review": false, "focus": false}`.
-  The pass runs before the turn; with an empty prompt it is the whole turn and the notice
-  (or `[refinement declined: <rationale>]`) is the answer (`stop_reason` `refined`).
-  `review: true` lets the TypeSafe judge decline the pass before any model call;
-  `focus` has the judge write the plan's focus instructions, with any host `instructions`
-  appended after them. A rollback takes neither. The key is refused when the harness is
-  disabled, and `review` or `focus` is refused without `refine_judge`.
-- **Auto** (`auto_refine`, off by default, root agent only): every `refine_turn_interval`
-  work turns and after each compaction, subject to `refine_cooldown_seconds`, the TypeSafe
-  judge reviews the pass (see below) and, unless it declines, a planning
-  call runs with an `<automatic_refinement>` section: the pass was not requested, so edit
-  only on evidence useful to this session's future turns (a repeated failure, a reusable
-  tactic, a repeated delegation role, a durable fact or preference, a user correction) and
-  otherwise decline with no edits. After a compaction the plan also receives the blocks that
-  compaction produced (the branch summary and any rollups it sealed) as `<evidence>`, with
-  the hint that a failure, tactic or fact recurring across blocks is evidence for a durable
-  entry while one branch's progress is not. The call runs with `tool_choice="none"`, so the
-  evidence is the block text itself, never a pointer to follow.
-
-### TypeSafe review judge
-
-`refine_judge` puts TypeSafe's System One model (Jev) in front of the planning call. Jev
-answers typed yes/no and choice questions with calibrated probabilities; the task model
-still writes the plan and may still decline it. Automatic passes need the judge:
-`auto_refine` without `refine_judge` fails validation at `session/new`. Only
-`auto_refine_review: "planner"` lets the task model decide automatic passes alone, with
-no judge call, e.g. as a baseline. For host passes the judge stays opt-in (`review`,
-`focus`). It runs for the root agent only and sends a compact evidence state to the TypeSafe API: the messages since the last pass
-(clipped, newest first, user turns kept ahead of the rest), exception counts, the
-compaction blocks behind the pass, and the visible harness entries with the entries of
-the store the pass writes first, alongside that store's refinement history.
-
-```json
-"refine_judge": {
-  "api_key": "...",
-  "base_url": null,
-  "model": "jev-latest",
-  "mode": "gate",
-  "threshold": 0.7,
-  "veto_threshold": 0.8,
-  "home_confidence": 0.6,
-  "timeout_s": 30.0
-}
-```
-
-A review is two calls. The **gate** asks one yes/no question per kind of lesson
-(repeated failure, reusable tactic, delegation role, durable fact, user correction, and,
-in a local pass a compaction started, working notes: state from the turns just
-summarized away that the rest of the task still needs) and one per entry the pass could
-fix: is it contradicted by the conversation? That covers
-entries of the store the pass writes and, in a local pass, read-only global or ancestor
-entries, which get a local override. Nothing at `threshold` declines after that one
-call. The **focus** call is asked only about the lessons that fired, stated as
-premises: per lesson, whether it is already recorded (a veto at `veto_threshold`) and
-which kind should hold it; per entry of the store the pass writes, whether it covers a
-lesson; per turn, whether it is direct evidence. Questions are worded
-for the pass's scope: a local pass serves later work in this session (the rest of the
-current task, which may continue after older turns are summarized away, and any later
-tasks), a global pass (host `global: true`) future sessions. A fact or technique that
-served only a step already finished doesn't count. Code turns the answers into deterministic plan
-instructions naming the home kind (one kind when the choice's confidence reaches
-`home_confidence`), the entries to update or delete, the read-only entries a local entry
-should override, and quotes of the strongest turns.
-They reach the planner as `<refine_instructions>`, the same slot host and kernel
-instructions use.
-
-`mode: "gate"` lets the judge decline automatic passes before any model call; `"shadow"`
-leaves the decision to the planner and only records the judge's verdict. The pass record's
-`judge` holds the mode, the gate and focus probabilities, the evidence turns it chose and
-TypeSafe token usage per call. A judge failure fails a gated pass; where the judge only
-informs the plan (`focus`, `shadow`) the plan runs without it and the failure is recorded
-as `judge.error`. `scripts/refine_eval/run.py` scores these pieces on labeled, steered
-scenarios: decisions against labels, who declined, focus against expected kinds and
-entries, and applied edits and follow-up probes per arm (`force`, `force+focus`,
-`typesafe`, `none`). Scenarios can seed either store and run a global pass, covering a
-stale global entry, a global entry a local pass must override, and a session-only fact
-a global pass should decline. `scripts/refine_eval/RUNBOOK.md` covers running it and
-reading the report.
-
-`max_refinements` caps applied passes per engine; `max_refinement_attempts` bounds how
-often an unusable reply (truncated JSON, prose, a tool call) is resampled before the pass is
-reported as failed in the conversation and the run continues. A pass is one planning
-request (plus any resampled attempts), each carrying a `refinement_attempt` semantic edge
-from the last work request; an applied plan becomes the source of a `refinement` edge into
-the next work request, which also keeps its ordinary `continuation` edge. A declined plan
-is a dead end, and a pass the judge declines makes no request at all. Refinement counts,
-edit totals, declines by reason and the judge's reviews, errors, input tokens and
-disagreements with the planner appear in the session metrics; the `session-v1` snapshot
-carries per-scope entry counts under `harness`.
+Some names keep the history of the feature: the change log lives under `refinements` in
+`harness_state.json` and in `refinements.jsonl`, so stores written by older builds still
+load.
 
 ## Episodes
 
@@ -327,7 +227,7 @@ than `max_prompt_entries_per_kind`; from the kernel, `h.list("episode")` lists t
 published.
 
 Episodes are engine-owned: `create`/`update`/`delete` of that kind raise `PermissionError`
-from the kernel API and refinement edits of that kind are rejected, so nothing inside a
+from the kernel API, so nothing inside a
 session can rewrite or remove another session's record. The engine never deletes them
 either — a per-session setting must not prune a shared store — so trimming a long-lived
 store is an operator command run outside any session:
@@ -340,8 +240,8 @@ rlm harness prune --global-dir ~/.rlm/global --older-than 30d --keep 200 --apply
 `--older-than` (`30d`, `12h`, `4w`) selects by the session's start time and `--keep N`
 drops everything beyond the N newest; without `--apply` the command only prints what would
 go. `--global-dir` defaults to `$RLM_HARNESS_GLOBAL_DIR`. The removal runs under the store
-lock and is recorded like a refinement — an `operator:prune` event in `harness_state.json`
-and a result in `refinements.jsonl` with each removed entry's snapshot — so it is
+lock and is recorded in the change log (an `operator:prune` event in `harness_state.json`
+and a record in `refinements.jsonl` with each removed entry's snapshot), so it is
 inspectable and reversible by hand, while no in-session path can recreate an episode. Both gates default to off because a global store shared
 across RL rollouts of one task would let a rollout read another's outcome. A store that
 holds episodes cannot be read by builds that predate the kind.

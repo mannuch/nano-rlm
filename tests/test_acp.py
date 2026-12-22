@@ -18,8 +18,7 @@ from conftest import DummyClient, DummyMessage, DummyToolCall, make_runtime_conf
 from rlm.acp import (
     ACP_SEMANTIC_EDGES_METADATA_KEY,
     CONTRACT_METADATA_KEY,
-    REFINE_METADATA_KEY,
-    REFINEMENTS_METADATA_KEY,
+    REMOVED_REFINE_METADATA_KEY,
     RUNTIME_METADATA_KEY,
     SESSION_METADATA_KEY,
     RLMACPAgent,
@@ -107,16 +106,13 @@ class _Engine:
         self.runtime_config = runtime_config
         self.invocation_id = invocation_id
         self.prompts: list[str] = []
-        self.refines: list[dict | None] = []
         self.prompt_started = asyncio.Event()
         self.closed = False
         self.stop_reason = "done"
-        self.refinement_records = [{"type": "refinement_declined", "reason": "gate"}]
         self.instances.append(self)
 
-    async def prompt(self, prompt: str, *, refine: dict | None = None) -> RLMResult:
+    async def prompt(self, prompt: str) -> RLMResult:
         self.prompts.append(prompt)
-        self.refines.append(refine)
         self.prompt_started.set()
         if prompt == "wait":
             await asyncio.Future()
@@ -169,11 +165,6 @@ class _Engine:
                 "network_guidance": False,
                 "harness_enabled": True,
                 "harness_global": False,
-                "auto_refine": False,
-                "refine_turn_interval": 12,
-                "refine_cooldown_seconds": 300,
-                "max_refinements": None,
-                "max_refinement_attempts": 3,
                 "harness_author_skills": False,
                 "record_episodes": False,
                 "prompt_overrides": [],
@@ -917,9 +908,9 @@ async def test_acp_runtime_contract_carries_harness_config(monkeypatch, tmp_path
     assert agent._sessions == {}
 
 
-async def test_acp_prompt_meta_requests_host_refinement(monkeypatch, tmp_path):
-    """``ai.prime.rlm/refine-v1`` reaches the engine, permits an empty prompt, is
-    validated strictly, and is refused when the harness is disabled."""
+async def test_acp_refuses_removed_refinement_requests(monkeypatch, tmp_path):
+    """Refinement passes were removed: a ``refine-v1`` request is refused rather than
+    silently run as a plain prompt, and the old harness fields fail ``session/new``."""
     _Engine.instances.clear()
     monkeypatch.setenv("RLM_HOME", str(tmp_path / "rlm"))
     monkeypatch.setattr("rlm.acp.RLMEngine", _Engine)
@@ -928,81 +919,21 @@ async def test_acp_prompt_meta_requests_host_refinement(monkeypatch, tmp_path):
     await _initialize(agent)
 
     created = await agent.new_session(str(tmp_path), **_runtime_metadata())
-    await agent.prompt(
-        created.session_id,
-        [text_block("")],
-        **{REFINE_METADATA_KEY: {"instructions": "focus", "global": True}},
-    )
-    await agent.prompt(created.session_id, [text_block("work")])
-    engine = _Engine.instances[0]
-    assert engine.prompts == ["", "work"]
-    assert engine.refines == [
-        {
-            "instructions": "focus",
-            "global_": True,
-            "rollback_id": None,
-            "review": False,
-            "focus": False,
-        },
-        None,
-    ]
-    with pytest.raises(RequestError) as rejected:
-        await agent.prompt(
-            created.session_id,
-            [text_block("")],
-            **{REFINE_METADATA_KEY: {"review": "typesafe"}},
-        )
-    assert "review" in str(rejected.value.data)
-    with pytest.raises(RequestError) as rejected:
-        await agent.prompt(
-            created.session_id,
-            [text_block("")],
-            **{REFINE_METADATA_KEY: {"rollback_id": "r1", "focus": True}},
-        )
-    assert "rollback" in str(rejected.value.data)
-    for request in ({"review": True}, {"focus": True}):
-        with pytest.raises(RequestError) as rejected:
-            await agent.prompt(
-                created.session_id, [text_block("")], **{REFINE_METADATA_KEY: request}
-            )
-        assert "requires harness.refine_judge" in str(rejected.value.data)
-    with pytest.raises(RequestError) as rejected:
-        await agent.prompt(
-            created.session_id,
-            [text_block("x")],
-            **{REFINE_METADATA_KEY: {"instructions": "focus", "scope": "global"}},
-        )
-    assert "scope" in str(rejected.value.data)
-    with pytest.raises(RequestError):
-        await agent.prompt(created.session_id, [text_block("")])
-    await agent.close_session(created.session_id)
-
-    disabled = await agent.new_session(
-        str(tmp_path), **_runtime_metadata(harness={"enabled": False})
-    )
     with pytest.raises(RequestError) as refused:
         await agent.prompt(
-            disabled.session_id, [text_block("")], **{REFINE_METADATA_KEY: {}}
+            created.session_id,
+            [text_block("work")],
+            **{REMOVED_REFINE_METADATA_KEY: {"instructions": "focus"}},
         )
-    assert "requires an enabled harness" in str(refused.value.data)
-    await agent.close_session(disabled.session_id)
+    assert "refinement passes were removed" in str(refused.value.data)
+    assert _Engine.instances[0].prompts == []
+    await agent.close_session(created.session_id)
 
-    judged = await agent.new_session(
-        str(tmp_path), **_runtime_metadata(harness={"refine_judge": {"api_key": "k"}})
-    )
-    await agent.prompt(
-        judged.session_id,
-        [text_block("")],
-        **{REFINE_METADATA_KEY: {"review": True, "focus": True}},
-    )
-    assert _Engine.instances[-1].refines[-1] == {
-        "instructions": None,
-        "global_": False,
-        "rollback_id": None,
-        "review": True,
-        "focus": True,
-    }
-    await agent.close_session(judged.session_id)
+    with pytest.raises(RequestError) as rejected:
+        await agent.new_session(
+            str(tmp_path), **_runtime_metadata(harness={"auto_refine": True})
+        )
+    assert "harness" in str(rejected.value.data)
 
 
 async def test_acp_session_reuses_engine(monkeypatch, tmp_path):
@@ -1087,8 +1018,6 @@ async def test_acp_session_reuses_engine(monkeypatch, tmp_path):
     assert closed_snapshot["last_stop_reason"] == "done"
     assert "semantic_edges" not in closed_snapshot
     assert closed.field_meta[ACP_SEMANTIC_EDGES_METADATA_KEY] == {"edges": []}
-    assert closed.field_meta[REFINEMENTS_METADATA_KEY] == engine.refinement_records
-    assert REFINEMENTS_METADATA_KEY not in second.field_meta
     assert "test-secret" not in closed.model_dump_json(by_alias=True)
     assert engine.closed is True
 
@@ -1284,12 +1213,11 @@ async def test_acp_failed_prompt_keeps_session_reusable(
             attempts.append(kwargs)
             raise ConnectionResetError("model connection lost")
 
-        async def prompt_with_model_failure(prompt, *, refine=None):
+        async def prompt_with_model_failure(prompt):
             if prompt == "fail":
                 engine.prompts.append(prompt)
-                engine.refines.append(refine)
                 return await call_with_retries(disconnected)
-            return await original_prompt(prompt, refine=refine)
+            return await original_prompt(prompt)
 
         monkeypatch.setattr(engine, "prompt", prompt_with_model_failure)
 

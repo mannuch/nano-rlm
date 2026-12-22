@@ -10,7 +10,7 @@ Inside the kernel, the `rlm` package is how an agent reaches beyond its own cell
 | [`rlm.services`](#services) | Processes that must keep running after the agent finishes |
 | [`rlm.watch`](#watches) | Notifications about an agent's steps, a job's output or changes under a path |
 | [`rlm.history`](#history) | Reading this agent's or a child's conversation |
-| `rlm.harness`, `rlm.refine` | The continual harness's entries and refinement passes ([Continual harness](continual-harness.md)) |
+| `rlm.harness` | The continual harness's entries, which the agent writes itself ([Continual harness](continual-harness.md)) |
 | [`rlm.hints`](#hints) | Muting the supervisor's one-line usage hints |
 | `rlm.tools` | Searching and loading MCP tools ([Tools](tools.md#mcp-tools)) |
 

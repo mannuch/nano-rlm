@@ -9,7 +9,6 @@ from collections.abc import Mapping
 
 from rlm.compaction import CHECKPOINT_PROMPT, ROLLUP_PROMPT, STAIRCASE_FRAMING
 from rlm.harness import KINDS, HarnessView, format_entry, query_terms, score_entry
-from rlm.refinement import REFINE_PROMPT
 
 if TYPE_CHECKING:
     from rlm.tools.base import BuiltinTool
@@ -451,13 +450,9 @@ content, reference={...}, arguments={...})` for a skill: how to use an importabl
 `update_*`/`delete_*`, `global_=True`, the skill payload contract and `episode` entries
 (past sessions: `h.list("episode")` finds them and
 `h.get("episode", id).metadata["session_dir"]` opens one with `history`).
-`await rlm.refine.run(instructions=None, global_=False, rollback_id=None)` has the runtime
-review this conversation at the next model-call boundary and apply small evidence-backed
-edits itself, reported in a `<runtime_event kind="refinement">` notice. Refine when a
-failure repeats, a tactic proves reusable, a delegation role or procedure recurs (a
-sub-agent spec or skill), a fact or preference should outlive this session (a memory), a
-narrow behavioural rule should persist (a prompt note), a user corrects you, or an existing
-entry turns out to be wrong; use `create_*` when you already know the exact entry. Do not
+Entries are yours to keep: nothing writes them for you. An entry reaches sub-agents you
+spawn afterwards and, in the global store, later sessions; this session's system prompt
+was built when it started and does not change. Do not
 invent wrappers such as `call_skill(...)` or `run_subagent(...)`: a skill's Python tool is
 pre-imported, so call it directly, and sub-agents are spawned with `rlm.agent.spawn`. Keep entries small and
 evidence-backed."""
@@ -494,14 +489,12 @@ DEFAULT_PROMPTS: dict[str, str] = {
     "checkpoint": CHECKPOINT_PROMPT,
     "rollup": ROLLUP_PROMPT,
     "staircase_framing": STAIRCASE_FRAMING,
-    "refine": REFINE_PROMPT,
 }
 """Every prompt text a runtime contract may override, by name."""
 
 REQUIRED_PROMPT_MARKERS: dict[str, tuple[str, ...]] = {
     "runtime_reference": (REPL_DOCTRINE_SLOT,),
     "delegation_reference": (DELEGATION_DOCTRINE_SLOT,),
-    "refine": ("%(importable)s", "%(scope_policy)s"),
 }
 """Substrings an override must keep for the runtime to fill it in."""
 
@@ -524,7 +517,7 @@ def render_harness(
     prompts: Mapping[str, str] | None = None,
 ) -> str:
     """The harness block for the system prompt: per-kind counts, the most relevant
-    entries within the caps, and recent refinement events."""
+    entries within the caps, and recent change notes."""
     texts = prompts or DEFAULT_PROMPTS
     terms = query_terms(query) if query else []
     lines = [HARNESS_INTRO, ""]
@@ -557,13 +550,13 @@ def render_harness(
     if total == 0:
         lines.extend(["No saved harness entries yet.", ""])
     events = view.refinements()
-    lines.append(f"recent refinements: {len(events)}")
+    lines.append(f"recent change notes: {len(events)}")
     for event in events[-max_refinements:] if max_refinements else []:
         changes = ", ".join(event.changes) if event.changes else "no applied edits"
         outcome = f"; outcome: {event.outcome}" if event.outcome else ""
         lines.append(f"- [{event.id}] {event.trigger}: {changes}{outcome}")
     if len(events) > max_refinements:
-        lines.append(f"- +{len(events) - max_refinements} older refinement events")
+        lines.append(f"- +{len(events) - max_refinements} older change notes")
     return "\n".join(lines).strip()
 
 

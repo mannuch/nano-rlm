@@ -1,8 +1,8 @@
 """Compare vf-eval runs of the same taskset, paired by task.
 
-    python compare.py off=outputs/<run>/traces.jsonl planner=... gate=...
-    python compare.py --metric=required_tests_passed off=... planner=... gate=...
-    python compare.py --metric=cost off=... planner=... gate=...
+    python compare.py a=outputs/<run>/traces.jsonl b=outputs/<run>/traces.jsonl
+    python compare.py --metric=required_tests_passed a=... b=...
+    python compare.py --metric=cost a=... b=...
 
 Rollouts whose trace carries an error (provider failures, for example) are left out;
 tasks are paired over those with a scored rollout in every arm. Differences are per-task
@@ -10,10 +10,9 @@ means of the reward, of a numeric trace metric with `--metric`, or of the rollou
 in dollars with `--metric=cost`, with 95% intervals bootstrapped over tasks.
 
 Cost is what the provider billed for the task model's calls (each call's `usage.cost`,
-cached reads at their discount), plus the TypeSafe judge's input tokens at its list
-price. Verifiers' `num_total_tokens` counts each distinct input token once, so it leaves
-out the repeated, cached re-reads of the conversation that make up most of a rollout's
-bill.
+cached reads at their discount). Verifiers' `num_total_tokens` counts each distinct
+input token once, so it leaves out the repeated, cached re-reads of the conversation
+that make up most of a rollout's bill.
 """
 
 import json
@@ -22,20 +21,12 @@ import statistics as st
 import sys
 from collections import Counter, defaultdict
 
-TYPESAFE_USD_PER_INPUT_TOKEN = 0.042 / 1e6
-"""TypeSafe's list price, $0.042 per 1M input tokens; output is free."""
-
-REFINE_METRICS = (
+SESSION_METRICS = (
     "num_compactions",
-    "num_auto_refine_reviews",
-    "num_refinements",
-    "num_refinements_declined_gate",
-    "num_refinements_declined_no_edits",
-    "num_refinements_failed",
-    "num_judge_reviews",
-    "num_judge_errors",
-    "judge_input_tokens",
+    "num_harness_writes",
+    "num_harness_writes_global",
 )
+"""nano-rlm session metrics totalled per arm."""
 
 
 def load(path: str, metric: str) -> list[dict]:
@@ -50,10 +41,7 @@ def load(path: str, metric: str) -> list[dict]:
             call["usage"] for call in trace.get("calls") or [] if call.get("usage")
         ]
         model_cost = sum(u.get("cost") or 0 for u in usage)
-        judge_cost = (
-            metrics.get("judge_input_tokens") or 0
-        ) * TYPESAFE_USD_PER_INPUT_TOKEN
-        values = {"reward": reward, "cost": model_cost + judge_cost}
+        values = {"reward": reward, "cost": model_cost}
         rows.append(
             {
                 "task": episode["task"]["data"]["name"],
@@ -61,7 +49,6 @@ def load(path: str, metric: str) -> list[dict]:
                 "value": values[metric] if metric in values else metrics.get(metric),
                 "stop": trace.get("stop_condition"),
                 "model_cost": model_cost,
-                "judge_cost": judge_cost,
                 "input": sum(
                     u.get("prompt_tokens", 0) + u.get("cached_input_tokens", 0)
                     for u in usage
@@ -95,22 +82,19 @@ def main(args: list[str]) -> None:
     }
 
     print(
-        "| arm | rollouts | scored | errors | stops | $/rollout | model $ | judge $ "
+        "| arm | rollouts | scored | errors | stops | $/rollout "
         "| input tokens/rollout | cached |"
     )
-    print("|---|---|---|---|---|---|---|---|---|---|")
+    print("|---|---|---|---|---|---|---|---|")
     for name, rows in arms.items():
         errors = Counter(r["error"] for r in rows if r["error"])
         stops = Counter(r["stop"] for r in rows)
-        ok = scored[name] or [
-            {"model_cost": 0, "judge_cost": 0, "input": 0, "cached": 0}
-        ]
+        ok = scored[name] or [{"model_cost": 0, "input": 0, "cached": 0}]
         model = st.mean(r["model_cost"] for r in ok)
-        judge = st.mean(r["judge_cost"] for r in ok)
         cached = sum(r["cached"] for r in ok) / max(1, sum(r["input"] for r in ok))
         print(
             f"| {name} | {len(rows)} | {len(scored[name])} | {dict(errors) or '-'} "
-            f"| {dict(stops)} | {model + judge:.4f} | {model:.4f} | {judge:.4f} "
+            f"| {dict(stops)} | {model:.4f} "
             f"| {st.mean(r['input'] for r in ok):,.0f} | {cached:.0%} |"
         )
 
@@ -140,10 +124,10 @@ def main(args: list[str]) -> None:
                 f"| {higher} / {lower} / {len(diffs) - higher - lower} |"
             )
 
-    print("\n| arm | " + " | ".join(REFINE_METRICS) + " |")
-    print("|---|" + "---|" * len(REFINE_METRICS))
+    print("\n| arm | " + " | ".join(SESSION_METRICS) + " |")
+    print("|---|" + "---|" * len(SESSION_METRICS))
     for name, rows in scored.items():
-        totals = [sum(r["metrics"].get(k) or 0 for r in rows) for k in REFINE_METRICS]
+        totals = [sum(r["metrics"].get(k) or 0 for r in rows) for k in SESSION_METRICS]
         print(f"| {name} | " + " | ".join(f"{int(v):,}" for v in totals) + " |")
 
 
