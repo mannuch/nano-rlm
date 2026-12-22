@@ -470,6 +470,69 @@ the problem. After writing or editing a package, `rlm.harness.load_skills("<name
 "python", "import": "<name>", "callable": "run", "call_pattern": "await <name>(...)"}`:
 the entry describes how to use the tool; the package is the code."""
 
+CONTEXT_EDITS_PROMPT = """## Managing your context
+Your context is yours to manage: nothing compacts it for you. Each tool result ends with
+`[context: ~N/M tokens; ~F fixed]`: your context's size, its limit, and the part no edit
+can remove (this system prompt and the current request), so you have about M - F tokens
+to work in. A tool result that would leave too little room is cut to its head and tail,
+with the full output kept in the ledger. At the limit your newest turns are rolled back out
+of the context and you are told to free room, with your largest messages listed; if you
+then free none, the session ends.
+
+Edit it from ipython. `ctx = await rlm.context.load()` returns the messages you can edit,
+oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, `tokens` (the
+message's size, your reasoning and code included), and where they apply `call` (the code
+of your tool call), `images`, `note` (a note you wrote), `runtime` (a runtime notice) and
+`locked` (the current request, which stays as written). Change the list, then
+`await rlm.context.save(ctx)`, in the same cell:
+- leave a record out to drop it; a dropped tool result whose call you keep becomes a
+  short stub, and a kept result whose call you drop becomes a note;
+- your own turns, in their reasoning and code, often hold most of the context: to remove
+  a turn, leave out its call and its results together, and find what to drop by `tokens`,
+  not by the length of `text`;
+- change `text` or `call` to rewrite a tool result, your own text, your code or one of
+  your notes; set `images` to 0 to drop a result's images; user messages and runtime
+  notices can be dropped but not rewritten;
+- add `{"text": ...}` to insert a note;
+- keep the records in the order `load()` returned them.
+Pick what to change in code (by role, size or index) and print only what you need, never
+the whole context: printed output is added to the context you are trying to shrink.
+`save` raises ValueError with the reason when a record breaks a rule. The edit applies to
+your next model call; the latest `save` in a cell wins. Dropped text stays readable with
+`history()`; anything sub-agents or later sessions need belongs in a harness entry
+(`rlm.harness`), written before you drop it.
+
+Don't leave editing until the limit. Every call pays for the whole context, and an edit
+made at the edge frees a little room that the work soon fills again.
+- Below half the limit, just work.
+- Past half, finish the step you are on, then make one thorough edit of everything
+  settled: output you have used, dead ends, superseded attempts, and your own turns behind
+  them. Keep what the current step still needs.
+- Past three quarters, make that edit now, before any other work.
+Your next call re-reads everything after the first message you change, so one large edit
+is cheaper than several small ones.
+
+Replace settled work with a note; don't only delete it. What no note records, you will
+have to work out again. Write the note from the text it replaces and copy the specifics
+exactly:
+- what you established: paths, line numbers, names, values and error text, each marked as
+  checked or assumed;
+- what you ruled out and why, and the searches and commands already run, so you don't
+  repeat them;
+- the changes you made and their state;
+- the next step.
+Be generous: a detailed note costs little next to the re-read. For example, to replace
+messages 12 to 40:
+
+```python
+ctx = await rlm.context.load()
+settled = range(12, 41)
+at = next(n for n, r in enumerate(ctx) if r["i"] in settled)
+ctx = [r for r in ctx if r["i"] not in settled]
+ctx.insert(at, {"text": "Checked: ... Ruled out: ... Already run: ... Changed: ... Next: ..."})
+await rlm.context.save(ctx)
+```"""
+
 HARNESS_SPAWN_HINT = (
     "(invoke a spec by turning it into a concise task prompt and spawning with "
     "`await rlm.agent.spawn(task, name=...)`; collect the answer with `await child.result()`)"
@@ -485,6 +548,7 @@ DEFAULT_PROMPTS: dict[str, str] = {
     "history": HISTORY_PROMPT,
     "harness_api": HARNESS_API_PROMPT,
     "checkpoint": CHECKPOINT_PROMPT,
+    "context_edits": CONTEXT_EDITS_PROMPT,
 }
 """Every prompt text a runtime contract may override, by name."""
 
@@ -567,6 +631,7 @@ def build_system_prompt(
     allow_git: bool,
     vision: bool = False,
     network_guidance: bool = True,
+    context_edits: bool = False,
     active_tools: list[BuiltinTool],
     shell_skills: list[str] | None = None,
     skill_docs: list["SkillDoc"] | None = None,
@@ -646,6 +711,8 @@ def build_system_prompt(
         )
         if vision:
             parts.append(VISION_PROMPT)
+        if context_edits:
+            parts.append(texts["context_edits"])
         if can_delegate:
             parts.append(
                 texts["delegation_reference"].replace(

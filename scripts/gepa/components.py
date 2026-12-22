@@ -70,6 +70,12 @@ REQUIRED_TOKENS: dict[str, tuple[str, ...]] = {
         "help(h)",
         "global_=True",
     ),
+    "context_edits": (
+        "rlm.context.load()",
+        "rlm.context.save(",
+        "[context: ~N/M tokens; ~F fixed]",
+        "history()",
+    ),
     "checkpoint": ("Do not call tools",),
 }
 
@@ -118,6 +124,11 @@ ROLES: dict[str, str] = {
     "checkpoint": (
         "the instruction for the side call that summarizes the conversation when the "
         "context is compacted; the new context starts from that summary"
+    ),
+    "context_edits": (
+        "the 'Managing your context' section shown in edit mode: how the agent reads and "
+        "edits its own context with rlm.context, the rules a save must keep, what an edit "
+        "costs, when to edit, and what the note that replaces removed work must hold"
     ),
 }
 

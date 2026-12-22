@@ -323,7 +323,11 @@ async def test_an_accepted_edit_becomes_the_next_context(session, split):
     assert sent[3] == {"role": "tool", "tool_call_id": "c1", "content": "short"}
     assert "ledger: the big output said X" in sent[4]["content"]
     assert sent[5]["tool_calls"][0]["id"] == "c2"
-    assert sent[6]["content"] == ""
+    # The edit-only cell printed nothing: its result is the budget line and receipt.
+    assert sent[6]["content"].startswith("\n\n[context: ~")
+    assert "/50,000 tokens; ~" in sent[6]["content"]
+    assert "[context edit applied: ~910 -> ~" in sent[6]["content"]
+    assert "Managing your context" in sent[0]["content"]
 
     history = History(session.dir)
     reasons = [window.reason for window in history.windows]
@@ -343,6 +347,32 @@ async def test_an_accepted_edit_becomes_the_next_context(session, split):
         if e["target_request_id"] == edges[-1]["target_request_id"]
     }
     assert into_last == {"compaction", "context_edit"}
+    await engine.aclose()
+
+
+async def test_dropping_tool_results_by_role_keeps_their_calls_with_stubs(session):
+    code = (
+        "ctx = await rlm.context.load()\n"
+        "await rlm.context.save([r for r in ctx if r['role'] != 'tool'])\n"
+    )
+    client = _Client(
+        [
+            (_cell("print('X' * 3000)", "c1"), 100),
+            (_cell(code, "c2"), 900),
+            (DummyMessage(content="done"), 300),
+        ]
+    )
+    engine = RLMEngine(client=client, session=session, runtime_config=_config())  # type: ignore
+
+    await engine.run("tidy up")
+
+    sent = client.calls[2]["messages"]
+    roles = [m["role"] for m in sent]
+    assert roles == ["system", "user", "assistant", "tool", "assistant", "tool"]
+    assert sent[3]["tool_call_id"] == "c1"
+    assert "removed by a context edit" in sent[3]["content"]
+    repaired = "[context edit repaired: message(s) 3: tool results dropped"
+    assert repaired in sent[5]["content"]
     await engine.aclose()
 
 
@@ -370,6 +400,25 @@ async def test_a_rejected_save_raises_in_the_cell_and_changes_nothing(session):
     assert [w.reason for w in History(session.dir).windows] == ["start"]
     assert engine.execution_snapshot()["metrics"]["num_context_edits_rejected"] == 1
     await engine.aclose()
+
+
+def test_budget_line_reminds_as_the_context_fills(session):
+    config = _config(limit=1_000)
+    engine = RLMEngine(client=DummyClient([]), session=session, runtime_config=config)  # type: ignore
+
+    def line(tokens: int, output: int = 10) -> str:
+        return engine._budget_line(tokens, output, None, None)
+
+    assert line(100) == "\n\n[context: ~100/1,000 tokens; ~0 fixed]"
+    assert line(300).endswith("; past 25% of the limit]")
+    assert line(310) == "\n\n[context: ~310/1,000 tokens; ~0 fixed]"
+    assert "; past 50% of the limit: finish the step you are on" in line(600)
+    assert "; past 75% of the limit: replace settled work" in line(760)
+    assert line(920).endswith("; close to the limit: free room with rlm.context now]")
+    assert line(100) == "\n\n[context: ~100/1,000 tokens; ~0 fixed]"
+    assert line(300).endswith("; past 25% of the limit]")
+    # A large recent output widens the warning band.
+    assert "close to the limit" in line(500, output=300)
 
 
 def test_edit_mode_replaces_compaction():

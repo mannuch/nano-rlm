@@ -27,7 +27,8 @@ RLM_API_KEY=... RLM_BASE_URL=... uv run --group gepa python scripts/gepa/optimiz
 ```
 
 The first run optimizes `task`, `repl_doctrine`, `delegation_doctrine` and `checkpoint`
-(`--components` selects others). Every proposed
+(`--components` selects others; `context_edits` only appears in
+[edit mode](context.md#edit-mode), which these rollouts don't use yet). Every proposed
 candidate is checked before any rollout is spent: a text that is empty, longer than its
 allowance (twice the seed text or 1,200 characters, whichever is larger), or missing a
 token the runtime depends on (`components.py`, e.g.
