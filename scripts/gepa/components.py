@@ -127,8 +127,8 @@ ROLES: dict[str, str] = {
     ),
     "context_edits": (
         "the 'Managing your context' section shown in edit mode: how the agent reads and "
-        "edits its own context with rlm.context, the rules a save must keep, and what an "
-        "edit costs; it must not prescribe when or what to compact"
+        "edits its own context with rlm.context, the rules a save must keep, what an edit "
+        "costs, when to edit, and what the note that replaces removed work must hold"
     ),
 }
 

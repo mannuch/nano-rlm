@@ -182,6 +182,13 @@ WAIT_SCHEMA = {
 }
 
 
+_MARK_ADVICE = {
+    0.25: "",
+    0.5: ": finish the step you are on, then replace settled work with a note",
+    0.75: ": replace settled work with a note now",
+}
+"""What the edit-mode budget line adds as the context crosses each share of its limit."""
+
 MAX_EMPTY_REPLY_NUDGES = 2
 EMPTY_REPLY_NUDGE = (
     "Your last reply was empty (no text and no tool call). Continue the task: call a "
@@ -1667,7 +1674,7 @@ class RLMEngine:
         self._recent_outputs = [*self._recent_outputs, output_tokens][-3:]
         if limit:
             fraction = tokens / limit
-            crossed = {mark for mark in (0.25, 0.5, 0.75) if fraction >= mark}
+            crossed = {mark for mark in _MARK_ADVICE if fraction >= mark}
             fresh = crossed - self._budget_marks
             # A mark re-arms once the context drops back below it.
             self._budget_marks = crossed
@@ -1675,7 +1682,8 @@ class RLMEngine:
             if limit - tokens < max(0.1 * limit, 2 * largest):
                 note = "; close to the limit: free room with rlm.context now"
             elif fresh:
-                note = f"; past {round(100 * max(fresh))}% of the limit"
+                mark = max(fresh)
+                note = f"; past {round(100 * mark)}% of the limit{_MARK_ADVICE[mark]}"
         size_text = f"~{tokens:,}/{limit:,} tokens" if limit else f"~{tokens:,} tokens"
         line = f"\n\n[context: {size_text}; ~{fixed:,} fixed{note}]"
         if edit is not None and edit.tokens_before is not None:

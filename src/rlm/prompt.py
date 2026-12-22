@@ -502,10 +502,36 @@ your next model call; the latest `save` in a cell wins. Dropped text stays reada
 `history()`; anything sub-agents or later sessions need belongs in a harness entry
 (`rlm.harness`), written before you drop it.
 
-Editing has a cost: your next call re-reads everything after the first message you change.
-Batch edits, change an early region only when little follows it or you are near the limit,
-and when you replace a region with a note, make the note specific and generous: it costs
-little next to the re-read."""
+Don't leave editing until the limit. Every call pays for the whole context, and an edit
+made at the edge frees a little room that the work soon fills again.
+- Below half the limit, just work.
+- Past half, finish the step you are on, then make one thorough edit of everything
+  settled: output you have used, dead ends, superseded attempts, and your own turns behind
+  them. Keep what the current step still needs.
+- Past three quarters, make that edit now, before any other work.
+Your next call re-reads everything after the first message you change, so one large edit
+is cheaper than several small ones.
+
+Replace settled work with a note; don't only delete it. What no note records, you will
+have to work out again. Write the note from the text it replaces and copy the specifics
+exactly:
+- what you established: paths, line numbers, names, values and error text, each marked as
+  checked or assumed;
+- what you ruled out and why, and the searches and commands already run, so you don't
+  repeat them;
+- the changes you made and their state;
+- the next step.
+Be generous: a detailed note costs little next to the re-read. For example, to replace
+messages 12 to 40:
+
+```python
+ctx = await rlm.context.load()
+settled = range(12, 41)
+at = next(n for n, r in enumerate(ctx) if r["i"] in settled)
+ctx = [r for r in ctx if r["i"] not in settled]
+ctx.insert(at, {"text": "Checked: ... Ruled out: ... Already run: ... Changed: ... Next: ..."})
+await rlm.context.save(ctx)
+```"""
 
 HARNESS_SPAWN_HINT = (
     "(invoke a spec by turning it into a concise task prompt and spawning with "
