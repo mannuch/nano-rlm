@@ -35,6 +35,9 @@ DROPPED_RESULT = (
 """Stands in for a tool result a save dropped while keeping its call, since providers
 need a result for every call."""
 
+_REASONING_FIELDS = ("reasoning_content", "reasoning")
+"""Plain-text reasoning fields an assistant message may carry, as providers name them."""
+
 _OPAQUE_REASONING_FIELDS = ("reasoning_details",)
 """Provider reasoning that can't be edited consistently: dropped from a rewritten
 assistant message."""
@@ -156,6 +159,38 @@ def _with_call(message: dict, text: str) -> dict:
     return {**message, "tool_calls": [{**calls[0], "function": function}]}
 
 
+def reasoning_text(message: dict) -> str:
+    """An assistant message's reasoning as plain text: its plain reasoning field, else
+    the text of its provider reasoning blocks."""
+    for key in _REASONING_FIELDS:
+        value = message.get(key)
+        if isinstance(value, str) and value:
+            return value
+    details = message.get("reasoning_details")
+    if not isinstance(details, list):
+        return ""
+    return "".join(
+        detail.get("text") or detail.get("summary") or ""
+        for detail in details
+        if isinstance(detail, dict)
+    )
+
+
+def _with_reasoning(message: dict, text: str) -> dict:
+    """``message`` with its reasoning replaced, in the plain fields it already used
+    (``reasoning_content`` when it had none), or removed when ``text`` is empty."""
+    fields = [key for key in _REASONING_FIELDS if isinstance(message.get(key), str)]
+    rewritten = {
+        key: value
+        for key, value in message.items()
+        if key not in _REASONING_FIELDS and key not in _OPAQUE_REASONING_FIELDS
+    }
+    if text:
+        for key in fields or ["reasoning_content"]:
+            rewritten[key] = text
+    return rewritten
+
+
 def _with_text(message: dict, text: str, images: int | None) -> dict:
     """``message`` with its text replaced and its image parts kept, or all dropped
     when ``images`` is 0."""
@@ -228,6 +263,8 @@ def render(
             record["text"] = message_text(message)
         if role == "user" and _is_runtime(message) and index not in notes:
             record["runtime"] = True
+        if role == "assistant" and (reasoning := reasoning_text(message)):
+            record["reasoning"] = reasoning
         if (call := _call_text(message)) is not None:
             record["call"] = call
         elif message.get("tool_calls"):
@@ -382,10 +419,11 @@ def plan_edit(
 ) -> EditPlan:
     """Validate a save against the live context and return the next context.
 
-    ``items`` are the saved records: ``{"i": n}`` keeps ledger message ``n``, adding
-    ``"text"``, ``"call"`` or ``"images": 0`` rewrites it, and ``{"text": ...}``
-    without ``"i"`` inserts a note. Records omitted are dropped. The system message
-    and the in-flight call always stay; locked messages are re-inserted if omitted.
+    ``items`` are the saved records, in the order the next context lists them:
+    ``{"i": n}`` keeps ledger message ``n``, adding ``"text"``, ``"call"``,
+    ``"reasoning"`` or ``"images": 0`` rewrites it, and ``{"text": ...}`` without
+    ``"i"`` inserts a note. Records omitted are dropped. The system message and the
+    in-flight call always stay; locked messages are re-inserted if omitted.
     """
     editable = _editable(indices, messages)
     position = {index: pos for pos, (index, _) in enumerate(editable)}
@@ -394,7 +432,6 @@ def plan_edit(
     plan = EditPlan(window=window, entries=[])
 
     seen: set[int] = set()
-    last_position = -1
     chosen: list[tuple[int | None, dict, bool]] = []
     for number, item in enumerate(items):
         where = f"record {number}"
@@ -420,14 +457,8 @@ def plan_edit(
             )
         if index in seen:
             raise ContextEditError(f"{where}: message {index} appears twice")
-        if position[index] < last_position:
-            raise ContextEditError(
-                f"{where}: message {index} is out of order; keep records in the order "
-                "load() returned them"
-            )
         seen.add(index)
-        last_position = position[index]
-        unknown = set(item) - {"i", "text", "call", "images"}
+        unknown = set(item) - {"i", "text", "call", "reasoning", "images"}
         if unknown:
             raise ContextEditError(
                 f"{where}: unknown field(s) " + ", ".join(sorted(unknown))
@@ -442,13 +473,17 @@ def plan_edit(
                     message = note_message(text)
                     changed = True
             elif text != message_text(original):
-                if original.get("role") not in ("assistant", "tool"):
-                    raise ContextEditError(
-                        f"{where}: message {index} is a user message or runtime "
-                        "notice, which can be kept or dropped but not rewritten; drop "
-                        "it and add a note instead"
-                    )
                 message = _with_text(message, text, item.get("images"))
+                changed = True
+        if "reasoning" in item:
+            reasoning = _encodable(item["reasoning"] or "", f"{where} reasoning")
+            if original.get("role") != "assistant":
+                raise ContextEditError(
+                    f"{where}: message {index} is not an assistant message, so it has "
+                    "no reasoning"
+                )
+            if reasoning != reasoning_text(original):
+                message = _with_reasoning(message, reasoning)
                 changed = True
         if "images" in item:
             count = item["images"]
@@ -531,8 +566,9 @@ def plan_edit(
         plan.tokens_after = round(
             budget.tokens * (total - before_size + after_size) / total
         )
-    unchanged = not plan.dropped and not plan.rewritten and not plan.notes
-    if unchanged:
+    placed = [index for index, _, _ in chosen if index is not None]
+    moved = placed != sorted(placed, key=position.__getitem__)
+    if not plan.dropped and not plan.rewritten and not plan.notes and not moved:
         repaired = f" once repaired ({'; '.join(plan.repairs)})" if plan.repairs else ""
         raise ContextEditError(f"the save changes nothing{repaired}")
     if after_size > before_size:

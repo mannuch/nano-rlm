@@ -482,19 +482,20 @@ then free none, the session ends.
 Edit it from ipython. `ctx = await rlm.context.load()` returns the messages you can edit,
 oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, `tokens` (the
 message's size, your reasoning and code included), and where they apply `call` (the code
-of your tool call), `images`, `note` (a note you wrote), `runtime` (a runtime notice) and
-`locked` (the current request, which stays as written). Change the list, then
-`await rlm.context.save(ctx)`, in the same cell:
+of your tool call), `reasoning`, `images`, `note` (a note you wrote), `runtime` (a runtime
+notice) and `locked` (the current request: it can move but stays as written). Change the
+list, then `await rlm.context.save(ctx)`, in the same cell:
 - leave a record out to drop it; a dropped tool result whose call you keep becomes a
   short stub, and a kept result whose call you drop becomes a note;
 - your own turns, in their reasoning and code, often hold most of the context: to remove
   a turn, leave out its call and its results together, and find what to drop by `tokens`,
   not by the length of `text`;
-- change `text` or `call` to rewrite a tool result, your own text, your code or one of
-  your notes; set `images` to 0 to drop a result's images; user messages and runtime
-  notices can be dropped but not rewritten;
-- add `{"text": ...}` to insert a note;
-- keep the records in the order `load()` returned them.
+- change `text`, `call` or `reasoning` to rewrite any message in place (an empty
+  `reasoning` removes it); set `images` to 0 to drop its images;
+- move records to reorder; a tool call's results stay directly after it;
+- add `{"text": ...}` to insert a note.
+To edit everything as one string (say, with a regex), `text = rlm.context.dumps(ctx)`,
+edit it, then `await rlm.context.save(rlm.context.loads(text))`.
 Pick what to change in code (by role, size or index) and print only what you need, never
 the whole context: printed output is added to the context you are trying to shrink.
 `save` raises ValueError with the reason when a record breaks a rule. The edit applies to
