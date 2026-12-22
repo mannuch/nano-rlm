@@ -132,6 +132,9 @@ class HarnessConfig(_ConfigModel):
 class ExecutionPolicy(_ConfigModel):
     """Resource and context-management policy for one RLM engine."""
 
+    training_mode: bool = False
+    """Use one compaction attempt and disable automatic continuation nudges and hints."""
+
     max_depth: int = Field(default=1, ge=0)
     delegation_prompt: bool = False
     """Append the delegation guidance (when to spawn, how to brief, watch, collect and
@@ -170,7 +173,7 @@ class ExecutionPolicy(_ConfigModel):
     unlimited: every compaction cycle itself spends new tokens, so ``max_total_tokens``
     still bounds the session."""
     max_compaction_attempts: int = Field(default=5, gt=0)
-    """Summary-generation attempts within one compaction cycle."""
+    """Summary-generation attempts within one compaction cycle. Training mode uses one."""
     compaction_fanout: int = Field(default=5, ge=2)
     """Blocks per rollup in the compaction staircase: each compaction adds a tier-1 block
     (the branch summary) and every ``fanout`` consecutive blocks of one tier merge into
