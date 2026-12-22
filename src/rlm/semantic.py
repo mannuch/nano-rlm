@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from collections.abc import Sequence
 from typing import Literal
 
 
@@ -213,6 +214,28 @@ class SemanticEdgeTracker:
         del session.pending_edges[: len(captured_edges)]
         session.last_request_id = summary_request_id
         session.pending_edges.append(_PendingEdge(summary_request_id, "compaction"))
+
+    def record_context_edit(self, session_id: str, *, edit_only: bool) -> None:
+        """An accepted context edit (edit mode): the next request's context was made by
+        the request whose tool call edited it. As after a compaction, a ``compaction``
+        edge from that request takes the place of ``continuation``; an edit-only turn
+        also gets a ``context_edit`` edge, so a trainer can find the turns that did
+        nothing but edit."""
+        source = self._sessions[session_id].last_request_id
+        self.deliver_message(session_id, source, edge_type="compaction")
+        if edit_only:
+            self.deliver_message(session_id, source, edge_type="context_edit")
+
+    def record_context_rollback(
+        self, session_id: str, rolled_back: Sequence[str]
+    ) -> None:
+        """A rollback at the limit (edit mode): the next request continues the
+        conversation, and each request whose turn was rolled out of the context gets a
+        ``context_rollback`` edge to it."""
+        source = self._sessions[session_id].last_request_id
+        self.deliver_message(session_id, source, edge_type="continuation")
+        for request_id in rolled_back:
+            self.deliver_message(session_id, request_id, edge_type="context_rollback")
 
     def last_request_id(self, session_id: str) -> str | None:
         return self._sessions[session_id].last_request_id

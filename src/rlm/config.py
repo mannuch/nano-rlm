@@ -123,6 +123,18 @@ class ExecutionPolicy(_ConfigModel):
     still bounds the session."""
     max_compaction_attempts: int = Field(default=5, gt=0)
     """Summary-generation attempts within one compaction cycle. Training mode uses one."""
+    context_edits: bool = False
+    """Edit mode: the agent manages its own context with ``rlm.context`` instead of
+    being compacted. At the limit (``summarize_at_tokens``, or derived from the
+    provider's context window) the newest turns are rolled back out of the context and
+    the agent is told to free room. Requires ``compaction: false``."""
+    max_context_edits: int | None = Field(default=None, gt=0)
+    """Accepted ``rlm.context.save`` calls per agent. None (default) = unlimited."""
+    context_edit_min_tokens: int = Field(default=0, ge=0)
+    """Smallest estimated reduction, in tokens, an edit must make to be accepted."""
+    max_context_rollbacks: int = Field(default=50, gt=0)
+    """Rollbacks per agent; at the limit after the last one the agent gets one final
+    turn, and the run ends with ``compaction_failed`` if it frees no room."""
     max_concurrent_subagents: int = Field(default=4, gt=0)
     """Concurrent inference calls across the tree, including root and compaction calls.
     Queued calls prioritize shallower agents, FIFO within each depth. Tools run freely.
@@ -139,6 +151,14 @@ class ExecutionPolicy(_ConfigModel):
     """Include prompt guidance that assumes outbound network access (installing extra
     kernel packages, the online-solutions clause of the Git guard). Disable it for
     boxes with no network."""
+
+    @model_validator(mode="after")
+    def _edit_mode_replaces_compaction(self):
+        if self.context_edits and self.compaction:
+            raise ValueError(
+                "context_edits replaces compaction: set compaction to false with it"
+            )
+        return self
 
 
 def validate_prompt_overrides(overrides: dict[str, str]) -> dict[str, str]:

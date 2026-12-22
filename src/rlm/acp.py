@@ -135,6 +135,10 @@ class _LimitsSnapshot(_ContractModel):
     summary_budget_tokens: int = Field(gt=0)
     max_compactions: int | None = Field(default=None, gt=0)
     max_compaction_attempts: int = Field(gt=0)
+    context_edits: bool
+    max_context_edits: int | None = Field(default=None, gt=0)
+    context_edit_min_tokens: int = Field(ge=0)
+    max_context_rollbacks: int = Field(gt=0)
     allow_git: bool
     network_guidance: bool
     harness_enabled: bool

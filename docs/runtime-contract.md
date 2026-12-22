@@ -60,6 +60,10 @@ The only process environment variable is `RLM_HOME` (default `~/.rlm`): the root
 | `summary_budget_tokens` | 24,576 | Room a summary reply gets, reasoning included, capped at half a known window; a summary request that would leave less is trimmed first |
 | `max_compactions` | null | Compactions per session |
 | `max_compaction_attempts` | 5 | Summary attempts within one compaction. Training mode uses one |
+| `context_edits` | false | Edit mode: the agent manages its own context with `rlm.context`, and the newest turns are rolled back at the limit instead of compacting. Requires `compaction: false` ([Edit mode](context.md#edit-mode)) |
+| `max_context_edits` | null | Accepted context edits per agent |
+| `context_edit_min_tokens` | 0 | Smallest estimated reduction an edit must make to be accepted |
+| `max_context_rollbacks` | 50 | Rollbacks per agent; at the limit after the last one, the agent gets one final turn, and the run ends with `compaction_failed` if it frees no room |
 | `allow_git` | false | Lift the guard that refuses Git commands reaching beyond the current branch (other refs, branch and tag listings, `clone`, `fetch`, `pull`) |
 | `vision` | false | The model reads images: images a tool call shows (`attach_image(path, ...)`, image display output, MCP image blocks; up to 10 MiB of image file bytes in total per tool call) are sent as image parts in the tool response with its original tool call ID. Off, the result keeps a text pointer per image, naming an attached image's file |
 | `network_guidance` | true | Keep the prompt guidance that assumes outbound network access: installing extra kernel packages, and the online-solutions clause of the Git guard. Set it to false on a box with no network |
@@ -96,7 +100,7 @@ The ACP stop reason says when a limit cut a prompt short; the snapshot's `last_s
 | `max_total_turns` | The tree reached `max_total_turns` | `max_turn_requests` |
 | `max_total_tokens` | The tree reached `max_total_tokens` | `max_tokens` |
 | `token_budget` | The agent reached its `max_tokens` | `max_tokens` |
-| `compaction_failed` | A compaction failed with the context full | `max_tokens` |
+| `compaction_failed` | A compaction failed with the context full, or in edit mode the agent freed no room after its rollbacks | `max_tokens` |
 | `format_violation` | The final summary response was unusable, or a reply ended empty in training mode | `end_turn` |
 | `cancelled` | The client cancelled the prompt | `cancelled` |
 
@@ -112,7 +116,9 @@ Each call also carries a private `X-ACP-Model-Request-ID`. Responses publish spa
 | `subagent_call` | A spawn |
 | `subagent_return` | The parent retrieving a child's result |
 | `agent_message` | A delivered instruction, or an inbox event the agent explicitly read; an unread count alone creates none |
-| `compaction` | A compaction call |
+| `compaction` | A compaction call; in [edit mode](context.md#edit-mode), from the request whose tool call edited the context |
+| `context_edit` | In edit mode, alongside `compaction`, when that tool call did nothing but edit the context (its cell printed nothing) |
+| `context_rollback` | In edit mode, from each request whose turn a rollback at the limit removed from the context, into the next request |
 | `compaction_attempt` | A summary attempt branching from the agent's work |
 | `format_violation` | The terminal unusable summary; retained for zero-reward training |
 

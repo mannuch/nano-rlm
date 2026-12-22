@@ -30,6 +30,7 @@ from rlm.broker import (
     write_frame,
 )
 from rlm.config import RuntimeConfig
+from rlm.context_edit import ContextEdits
 from rlm.semantic import SemanticEdgeTracker
 from rlm.harness import local_dir
 from rlm.mcp import (
@@ -286,6 +287,7 @@ class SessionTreeSupervisor:
         self._parents = {root_id: None}
         self._tool_stats: dict[str, ProgrammaticToolCallStats] = {}
         self._harness_writes: dict[str, list[int]] = {}
+        self._context_edits: dict[str, ContextEdits] = {}
         self._capabilities = {root.capability: root_id}
         self._inference = _InferencePool(runtime_config.policy.max_concurrent_subagents)
 
@@ -703,6 +705,10 @@ class SessionTreeSupervisor:
             "call) and returns its output. Native wait is for events from agents or "
             "watches, not for jobs you hold.",
         )
+
+    def attach_context_edits(self, invocation_id: str, edits: ContextEdits) -> None:
+        """Serve ``rlm.context`` for an agent in edit mode from its engine's state."""
+        self._context_edits[invocation_id] = edits
 
     def harness_writes(self, invocation_id: str) -> tuple[int, int]:
         """Entry writes the agent's kernel made through ``rlm.harness``: all, and those
@@ -1232,6 +1238,16 @@ class SessionTreeSupervisor:
             elif op == "hints.unmute":
                 parent.muted_hints -= tags
             return {"muted": sorted(parent.muted_hints)}
+        if op in {"context.load", "context.save"}:
+            edits = self._context_edits.get(parent.id)
+            if edits is None:
+                raise RuntimeError(
+                    "context edits are off for this agent: they need "
+                    "policy.context_edits"
+                )
+            if op == "context.load":
+                return edits.load()
+            return edits.save(request["window"], request["records"])
         if op in {"harness.call", "harness.history"}:
             return await asyncio.to_thread(self._harness_operation, parent, request)
         if op == "inbox.list":

@@ -43,6 +43,18 @@ from rlm.compaction import (
     truncate_tool_output,
 )
 from rlm.config import RuntimeConfig
+from rlm.context_edit import (
+    Budget,
+    ContextEdits,
+    EditPlan,
+    cap_output,
+    fixed_tokens,
+    largest_editable,
+    limit_notice,
+    plan_rollback,
+    rollback_target,
+)
+from rlm.context_edit import size as context_size
 from rlm.harness import (
     EPISODE_CONTENT_CHARS,
     EPISODE_PROMPTS,
@@ -258,6 +270,8 @@ class RLMEngine:
         self.max_compaction_attempts = (
             1 if self.training_mode else config.policy.max_compaction_attempts
         )
+        self.context_edits = config.policy.context_edits
+        self.max_context_rollbacks = config.policy.max_context_rollbacks
         self.system_prompt_path = config.system_prompt_path
         self.append_to_system_prompt = config.resolved_append_to_system_prompt
         self.prompts = resolve_prompts(config.prompt_overrides)
@@ -315,6 +329,18 @@ class RLMEngine:
         self._compacted = False
         self._last_call_id: str | None = None
 
+        # Edit mode (policy.context_edits): the agent edits its own context.
+        self._context_edits: ContextEdits | None = None
+        self._context_tokens: int | None = None
+        """The live context's size after the last work call: its prompt and reply."""
+        self._request_ids: dict[int, str] = {}
+        """Ledger index of each assistant message -> the request that produced it."""
+        self._rollbacks = 0
+        self._rollbacks_since_edit = 0
+        self._final_turn = False
+        self._limit_notice_index: int | None = None
+        self._prompt_reply_text = ""
+
         # Metrics
         self._metrics = RLMMetrics()
         self._metrics._sub_rlm_enabled = self.max_depth > 0
@@ -341,6 +367,9 @@ class RLMEngine:
         self._branch_start_turn: int = 0
         # The first line of every prompt, for the episode written at close.
         self._prompt_lines: list[str] = []
+        # Ledger index of the current prompt (the latest user or parent instruction),
+        # which a context edit may move but not change or drop.
+        self._current_prompt: int | None = None
         self._started_at = time.time()
 
         self._active_tools: list[BuiltinTool] = []
@@ -501,7 +530,11 @@ class RLMEngine:
         last_good_before = self._last_good
         branch_start_before = self._branch_start_turn
         skills_before = (self._known_skills, list(self._new_skill_lines))
+        current_prompt_before = self._current_prompt
         compacted_before = self._compacted
+        final_turn_before = self._final_turn
+        if self._context_edits is not None:
+            self._context_edits.discard()
         semantic_edges_before = self._semantic_edges.checkpoint(self._invocation_id)
         turn_before = self._turn
         usage_before = TokenUsage(
@@ -533,6 +566,8 @@ class RLMEngine:
                 },
                 in_context=True,
             )
+            if message_type != "supervisor_notification":
+                self._current_prompt = self.session.message_count - 1
             self._last_good = len(self.session.messages)
             result = await self._run_loop()
         except BaseException as exc:
@@ -566,8 +601,12 @@ class RLMEngine:
                     else last_good_before
                 )
                 self._compacted = compacted_before
+                self._final_turn = final_turn_before
+                if self._context_edits is not None:
+                    self._context_edits.discard()
                 self._branch_start_turn = branch_start_before
                 self._known_skills, self._new_skill_lines = skills_before
+                self._current_prompt = current_prompt_before
                 self._semantic_edges.restore(self._invocation_id, semantic_edges_before)
                 self._turn = turn_before
                 self._metrics.stop_reason = (
@@ -597,7 +636,7 @@ class RLMEngine:
             validate_tools(tool.name for tool in self._active_tools)
         self._active_tool_schemas = [tool.schema() for tool in self._active_tools]
 
-        if self.compaction:
+        if self.compaction or self.context_edits:
             self.context_window = await discover_context_window(self.client, self.model)
             if self.summarize_at_tokens is None and self.context_window is not None:
                 self.summarize_at_tokens = default_threshold(
@@ -726,6 +765,28 @@ class RLMEngine:
 
             self._install_system_prompt(prompt)
             self._last_good = len(self.session.messages)
+            if (
+                self.context_edits
+                and self._supervisor is not None
+                and any(tool.name == "ipython" for tool in self._active_tools)
+            ):
+                policy = self.runtime_config.policy
+                self._context_edits = ContextEdits(
+                    context=lambda: (
+                        self.session.window,
+                        self.session.context_indices,
+                        self.session.messages,
+                    ),
+                    locked=self._locked_indices,
+                    budget=lambda: Budget(
+                        tokens=self._context_tokens, limit=self.summarize_at_tokens
+                    ),
+                    max_edits=policy.max_context_edits,
+                    min_tokens=policy.context_edit_min_tokens,
+                )
+                self._supervisor.attach_context_edits(
+                    self._invocation_id, self._context_edits
+                )
             self._started = True
         except BaseException:
             self._repl.shutdown()
@@ -870,6 +931,7 @@ class RLMEngine:
         # prompt on an already-capped session can't replay a stale prior answer.
         salvage_from = len(self.session.messages)
         self._last_handoff_summary = None
+        self._prompt_reply_text = ""
 
         for turn in itertools.count(self._turn):
             messages = self.session.messages
@@ -881,6 +943,8 @@ class RLMEngine:
                 self._metrics.stop_reason = capped
                 final_text = (
                     _last_assistant_text(messages[salvage_from:])
+                    # An edit can move this prompt's replies before salvage_from.
+                    or (self._prompt_reply_text if self.context_edits else "")
                     or self._last_handoff_summary
                     or (
                         "[turn budget reached]"
@@ -908,6 +972,7 @@ class RLMEngine:
                 final_text = "[context exhausted: compaction failed]"
                 break
             call_id = self._last_call_id
+            self._context_tokens = usage.total
 
             self._metrics.turns_since_last_compaction = (
                 turn + 1 - self._branch_start_turn
@@ -916,6 +981,24 @@ class RLMEngine:
             msg = response.choices[0].message
             msg_dict = msg.model_dump(exclude_none=True)
             msg_dict.setdefault("content", "")
+            if msg.content:
+                self._prompt_reply_text = msg.content
+
+            if self.context_edits and self._ran_into_window(
+                response.choices[0].finish_reason, usage
+            ):
+                # The reply ran into the window: it is logged, then rolled back out
+                # of the context with the newest turns, as at the limit.
+                msg_dict.pop("tool_calls", None)
+                step_start = self.session.message_count
+                self.session.log_assistant(turn, None, msg_dict)
+                self._request_ids[self.session.message_count - 1] = call_id
+                self._publish_agent_step(step_start)
+                if not self._roll_back_context(usage.total):
+                    self._metrics.stop_reason = "compaction_failed"
+                    final_text = "[context exhausted: no room was freed]"
+                    break
+                continue
 
             if (
                 self._ran_into_window(response.choices[0].finish_reason, usage)
@@ -971,6 +1054,7 @@ class RLMEngine:
                             fn["arguments"] = "{}"
             step_start = self.session.message_count
             self.session.log_assistant(turn, tool_calls_log, msg_dict)
+            self._request_ids[self.session.message_count - 1] = call_id
             messages = self.session.messages
 
             if msg.tool_calls and (len(msg.tool_calls) > 1 or parsed_args[0] is None):
@@ -1167,6 +1251,28 @@ class RLMEngine:
                 self.max_tool_output_bytes or TOOL_OUTPUT_MAX_BYTES,
                 tool_result.omitted,
             )
+            edit = (
+                self._context_edits.take(self.session.window)
+                if self._context_edits is not None and tool_name == "ipython"
+                else None
+            )
+            if edit is not None:
+                self._apply_context_edit(
+                    edit,
+                    edit_only=not tool_result.content.strip()
+                    and not tool_result.images,
+                )
+            if self.context_edits and self.summarize_at_tokens is not None:
+                content = cap_output(
+                    content,
+                    base_tokens=(
+                        edit.tokens_after
+                        if edit is not None and edit.tokens_after is not None
+                        else usage.total
+                    ),
+                    limit=self.summarize_at_tokens,
+                    ledger_index=self.session.message_count,
+                )
             self.session.log_tool_result(
                 turn,
                 tool_name,
@@ -1185,6 +1291,18 @@ class RLMEngine:
             if tool_name == "wait":
                 self._deliver_supervisor_input(include_queue=True, notify=False)
                 messages = self.session.messages
+            if self.context_edits and self.summarize_at_tokens is not None:
+                context_tokens = (
+                    edit.tokens_after
+                    if edit is not None and edit.tokens_after is not None
+                    else usage.total
+                ) + estimated_tokens(content)
+                if context_tokens >= self.summarize_at_tokens and (
+                    not self._roll_back_context(context_tokens)
+                ):
+                    self._metrics.stop_reason = "compaction_failed"
+                    final_text = "[context exhausted: no room was freed]"
+                    break
             if self._should_compact(messages, usage, content):
                 try:
                     await self._compact_branch(
@@ -1358,8 +1476,15 @@ class RLMEngine:
             logger.warning("rlm: could not log the session episode", exc_info=True)
 
     def _sync_harness_writes(self) -> None:
-        """Copy the supervisor's count of this agent's ``rlm.harness`` writes into the
-        metrics; the supervisor serves those calls, so it is the one that sees them."""
+        """Copy counts kept outside the engine into the metrics: the supervisor's count
+        of this agent's ``rlm.harness`` writes (it serves those calls) and its context
+        edits."""
+        if self._context_edits is not None:
+            self._metrics.num_context_edits = self._context_edits.edits
+            self._metrics.num_context_edits_rejected = self._context_edits.rejected
+            self._metrics.context_edit_tokens_removed = (
+                self._context_edits.tokens_removed
+            )
         if self._supervisor is None:
             return
         writes, global_writes = self._supervisor.harness_writes(self._invocation_id)
@@ -1431,6 +1556,176 @@ class RLMEngine:
             and usage.total >= self.context_window
         )
 
+    def _locked_indices(self) -> set[int]:
+        """Messages an edit may move but not change or drop: the current request."""
+        if self._current_prompt is None:
+            return set()
+        return {self._current_prompt} & set(self.session.context_indices)
+
+    def _apply_context_edit(self, plan: EditPlan, *, edit_only: bool) -> None:
+        """Make a validated edit the context, before the editing cell's result is
+        logged: the new window ends with the in-flight call, and the result joins it."""
+        in_flight_index = self.session.context_indices[-1]
+        in_flight = self.session.messages[-1]
+        indices: list[int] = []
+        messages: list[dict] = []
+        notes: list[int] = []
+        rewritten: dict[int, int] = {}
+        for position, (index, message) in enumerate(plan.entries):
+            if index is None:
+                record: dict[str, Any] = {"type": "context_message", "message": message}
+                if position in plan.sources:
+                    record["source_message_index"] = plan.sources[position]
+                else:
+                    record["provenance"] = {"source": "agent", "kind": "context_note"}
+                index = self.session.log(record)
+                if position in plan.sources:
+                    source = plan.sources[position]
+                    rewritten[index] = source
+                    # A rewritten turn still came from its request, so a rollback
+                    # that drops it is traced back to that request.
+                    if source in self._request_ids:
+                        self._request_ids[index] = self._request_ids[source]
+                else:
+                    notes.append(index)
+            indices.append(index)
+            messages.append(message)
+        window = self.session.replace_context(
+            [*messages, in_flight], reason="edit", indices=[*indices, in_flight_index]
+        )
+        self.session.log(
+            {
+                "type": "context_edit",
+                "edited_window": window,
+                "kept": plan.kept,
+                "dropped": plan.dropped,
+                "rewritten": rewritten,
+                "notes": notes,
+                "repairs": plan.repairs,
+                "tokens_before": plan.tokens_before,
+                "tokens_after": plan.tokens_after,
+            }
+        )
+        self._context_edits.applied(plan, notes)
+        self._semantic_edges.record_context_edit(
+            self._invocation_id, edit_only=edit_only
+        )
+        self._rollbacks_since_edit = 0
+        self._final_turn = False
+
+    def _roll_back_context(self, tokens: int, *, ceiling: int | None = None) -> bool:
+        """At the limit in edit mode, drop the newest model turns from the context and
+        leave a notice telling the agent to free room. Once the agent has used its
+        ``max_context_rollbacks``, or when nothing can be dropped, it gets one final turn
+        instead. Returns False once that final turn is spent: the run ends.
+
+        ``ceiling`` is the size the provider rejected, which bounds the target below
+        the configured limit.
+        """
+        if self._final_turn:
+            return False
+        limit = self.summarize_at_tokens or self.context_window or tokens
+        if ceiling is not None:
+            limit = min(limit, ceiling)
+        indices = list(self.session.context_indices)
+        messages = self.session.messages
+        if self._limit_notice_index in indices:
+            position = indices.index(self._limit_notice_index)
+            del indices[position]
+            messages = messages[:position] + messages[position + 1 :]
+        target = rollback_target(limit, self._rollbacks_since_edit)
+        keep = {indices[0], *self._locked_indices()}
+        rollback = (
+            None
+            if self._rollbacks >= self.max_context_rollbacks
+            else plan_rollback(
+                indices, messages, tokens=tokens, target=target, keep=keep
+            )
+        )
+        final = rollback is None
+        kept = rollback.kept if rollback is not None else list(zip(indices, messages))
+        dropped = (
+            [(i, m) for i, m in zip(indices, messages) if i in rollback.dropped_calls]
+            if rollback is not None
+            else []
+        )
+        locked = self._locked_indices()
+        kept_indices = [i for i, _ in kept]
+        kept_messages = [m for _, m in kept]
+        kept_tokens = (
+            tokens
+            if rollback is None
+            else round(
+                tokens * context_size(kept_messages) / (context_size(messages) or 1)
+            )
+        )
+        notice, provenance = limit_notice(
+            dropped,
+            limit=limit,
+            final=final,
+            fixed=fixed_tokens(
+                kept_indices, kept_messages, tokens=kept_tokens, locked=locked
+            ),
+            largest=largest_editable(
+                kept_indices, kept_messages, tokens=kept_tokens, locked=locked
+            ),
+        )
+        notice_index = self.session.log(
+            {"type": "context_message", "message": notice, "provenance": provenance}
+        )
+        window = self.session.replace_context(
+            [*(m for _, m in kept), notice],
+            reason="overflow_rollback",
+            indices=[*(i for i, _ in kept), notice_index],
+        )
+        self._limit_notice_index = notice_index
+        self.session.log(
+            {
+                "type": "context_rollback",
+                "rolled_back_window": window,
+                "dropped": rollback.dropped if rollback is not None else [],
+                "tokens": tokens,
+                "target": target,
+                "final_turn": final,
+            }
+        )
+        if rollback is not None:
+            self._semantic_edges.record_context_rollback(
+                self._invocation_id,
+                [
+                    self._request_ids[index]
+                    for index in rollback.dropped_calls
+                    if index in self._request_ids
+                ],
+            )
+            self._metrics.num_context_rollbacks += 1
+            self._metrics.context_rollback_messages_dropped += len(rollback.dropped)
+            self._rollbacks += 1
+            self._rollbacks_since_edit += 1
+        self._final_turn = final
+        self._context_tokens = None
+        return True
+
+    async def _complete_after_rollbacks(
+        self, error: APIStatusError
+    ) -> tuple[Any, TokenUsage]:
+        """A request the provider rejected as too long, in edit mode: roll back and
+        retry until one fits, or end the run once rollbacks are spent."""
+        while True:
+            tokens = estimated_tokens(
+                len(json.dumps(self.session.messages, ensure_ascii=False))
+            )
+            if not self._roll_back_context(tokens, ceiling=tokens):
+                raise CompactionFailed(
+                    "the context still overflows after rollbacks"
+                ) from error
+            try:
+                return await self._call_model(self.session.messages)
+            except APIStatusError as retry_error:
+                if not is_context_overflow(retry_error):
+                    raise
+                error = retry_error
+
     async def _model_attempt(self, **request: Any) -> Any:
         if self._supervisor is None:
             return await stream_completion(self.client, **request)
@@ -1490,6 +1785,8 @@ class RLMEngine:
         try:
             response, usage = await self._call_model(messages)
         except APIStatusError as error:
+            if self.context_edits and is_context_overflow(error):
+                return await self._complete_after_rollbacks(error)
             # Reactive compaction needs no discovered threshold: the overflow
             # itself is the signal.
             if not self._can_compact() or not is_context_overflow(error):
@@ -1818,6 +2115,12 @@ class RLMEngine:
                 "summary_budget_tokens": self.summary_budget_tokens,
                 "max_compactions": self.runtime_config.policy.max_compactions,
                 "max_compaction_attempts": self.max_compaction_attempts,
+                "context_edits": self.context_edits,
+                "max_context_edits": self.runtime_config.policy.max_context_edits,
+                "context_edit_min_tokens": (
+                    self.runtime_config.policy.context_edit_min_tokens
+                ),
+                "max_context_rollbacks": self.max_context_rollbacks,
                 "allow_git": self.runtime_config.policy.allow_git,
                 "network_guidance": self.runtime_config.policy.network_guidance,
                 "harness_enabled": self.harness_config.enabled,
