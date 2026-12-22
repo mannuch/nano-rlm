@@ -106,6 +106,50 @@ fraction of the task's required tests that pass. Compare it too, with
 The traces record the captured diff in `info.model_patch`. Check in the smoke run that it
 holds only the agent's changes to the repository: nano-rlm's own files live under `/tmp`.
 
+## Context edits A/B
+
+Compares nano-rlm's two ways of handling a full context on the same commit: `compaction`
+(today's default) and edit mode, where the agent manages its own context with
+`rlm.context` ([Edit mode](../../docs/context.md#edit-mode)). Each `*_edits.toml` config
+matches its compaction config apart from the policy (`compaction = false`,
+`context_edits = true`, the same limit).
+
+| step | configs | what it checks |
+|---|---|---|
+| Smoke | `smoke.toml`, `smoke_edits.toml` | No new error types; under 20% of `rlm.context.save` calls rejected (`num_context_edits_rejected`); at least half the edit-mode rollouts that pass 75% of the limit make an accepted edit |
+| Pilot | `pilot_25k.toml`, `pilot_16k.toml` (compaction only, 30 tasks x 3) | Rollout noise, how often the context reaches the threshold, and whether 16k already breaks the baseline. It sets the margin and task count for the full run |
+| Pilot, edits | `pilot_16k_edits.toml` (the same 30 tasks x 3 in edit mode) | An early paired read against `pilot_16k.toml`, and edit-mode failure modes, before the full run |
+| Full | `tblite.toml` vs `tblite_edits.toml` (or a 16k pair if the pilot says so); `swe.toml` vs `swe_edits.toml` | Reward and cost |
+
+The tight condition is 16k, not lower, because about 7k tokens of every request are fixed:
+the system prompt alone is about 24k characters. At 12k, edit-mode agents had 3-5k
+tokens to work in and still sat at about 9k after dropping everything but the task.
+
+If the smoke run fails its checks, iterate on the `context_edits` prompt text (a
+`prompt_overrides` entry, or the source) and run it again; after two failed iterations,
+stop and report rather than run the full comparison.
+
+Read the full run with `compare.py`, overall and on the tasks under pressure:
+
+```bash
+uv run python compare.py compaction=outputs/<run>/traces.jsonl edits=outputs/<run>/traces.jsonl
+uv run python compare.py --pressured-by=compaction compaction=... edits=...
+uv run python compare.py --metric=cost compaction=... edits=...
+```
+
+- **Pressured subset.** `--pressured-by=compaction` keeps the tasks where a compaction-arm
+  rollout compacted. Most TBLite tasks never reach 25k, and on those the arms only differ
+  in the prompt, so an overall difference is diluted.
+- **Stops.** `compaction_failed` in the edits arm means the agent freed no room after its
+  rollbacks. If edit mode loses mainly that way, improve the prompt and reminders before
+  drawing conclusions.
+- **Budget.** Both arms share `max_total_tokens`. An early edit re-bills the rest of the
+  context, so compare `max_total_tokens` stops too.
+- **SWE.** Its reward is near ceiling at 5 x 2; read it for cost and failure modes only.
+
+The edit-mode arms also report `num_context_edits`, `num_context_rollbacks` and
+`context_edit_tokens_removed` per arm in `compare.py`'s last table.
+
 ## Comparing runs
 
 Run the same tasks under each arm, then compare pass rates per task (paired by task), not
@@ -127,7 +171,11 @@ arms by verifiers' `num_total_tokens`. It counts each distinct input token once,
 leaves out the conversation's repeated, cached re-reads, which make up most of a rollout's
 bill.
 
-Every config uses `deepseek/deepseek-v4.1-flash`. Don't use
-`deepseek/deepseek-v4-flash` here. On Prime Inference it ignores `tool_choice="none"`,
-which nano-rlm's compaction calls rely on: in an earlier run, 184 of 610 of those calls
-came back as tool calls, and 9 of 100 rollouts stopped with `compaction_failed`.
+Every config uses `thinkingmachines/inkling-2-small-flex`. Runs before it used
+`deepseek/deepseek-v4.1-flash`, which Prime Inference has since retired, so don't compare
+results across the switch, and read the figures above as from that model.
+
+A task model must honor `tool_choice="none"`, which nano-rlm's compaction calls rely on.
+`deepseek/deepseek-v4-flash` on Prime Inference ignores it: in an earlier run, 184 of 610
+of those calls came back as tool calls, and 9 of 100 rollouts stopped with
+`compaction_failed`.

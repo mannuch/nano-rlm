@@ -1,7 +1,7 @@
 # All 100 OpenThoughts TBLite tasks, 3 rollouts each, with compaction at 25k tokens.
 #
 #   uv run vf-eval @ configs/tblite.toml
-model = "deepseek/deepseek-v4.1-flash"
+model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 3
 
 [env.taskset]
@@ -9,7 +9,7 @@ id = "openthoughts-tblite"
 
 [env.agent.harness]
 id = "rlm-refine"
-version = "1bffd8946ce8c69166fffa48455e8dddfaeb7882"
+version = "22f35cf1a4bf2492f1fe387c03e0db9b3d8daff9"
 
 [env.agent.harness.policy]
 summarize_at_tokens = 25000

@@ -1,0 +1,23 @@
+# Pilot, edit-mode arm: the same 30 TBLite tasks x 3 as pilot_16k.toml, with the agent
+# managing its own context at a 16k limit. Read it paired with pilot_16k.toml.
+#
+#   uv run vf-eval @ configs/pilot_16k_edits.toml
+model = "thinkingmachines/inkling-2-small-flex"
+num_rollouts = 3
+num_tasks = 30
+shuffle = true
+
+[env.taskset]
+id = "openthoughts-tblite"
+
+[env.agent.harness]
+id = "rlm-refine"
+version = "22f35cf1a4bf2492f1fe387c03e0db9b3d8daff9"
+
+[env.agent.harness.policy]
+compaction = false
+context_edits = true
+summarize_at_tokens = 16000
+
+[env.agent.runtime]
+type = "prime"

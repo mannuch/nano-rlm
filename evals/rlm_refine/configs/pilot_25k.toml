@@ -1,0 +1,21 @@
+# Pilot, compaction arm only: 30 TBLite tasks, 3 rollouts each, compacting at 25k tokens.
+# It measures rollout noise and how often the context reaches the threshold.
+#
+#   uv run vf-eval @ configs/pilot_25k.toml
+model = "thinkingmachines/inkling-2-small-flex"
+num_rollouts = 3
+num_tasks = 30
+shuffle = true
+
+[env.taskset]
+id = "openthoughts-tblite"
+
+[env.agent.harness]
+id = "rlm-refine"
+version = "22f35cf1a4bf2492f1fe387c03e0db9b3d8daff9"
+
+[env.agent.harness.policy]
+summarize_at_tokens = 25000
+
+[env.agent.runtime]
+type = "prime"

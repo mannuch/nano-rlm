@@ -1,7 +1,7 @@
 # SWE-bench Pro V2 HARD-51: 5 tasks, 2 rollouts each, with compaction at 80k tokens.
 #
 #   uv run vf-eval @ configs/swe.toml
-model = "deepseek/deepseek-v4.1-flash"
+model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 2
 num_tasks = 5
 shuffle = true   # verifiers' fixed seed: the same 5 tasks in every run, none of them in swe_smoke
@@ -12,7 +12,7 @@ subset = "hard51"
 
 [env.agent.harness]
 id = "rlm-refine"
-version = "1bffd8946ce8c69166fffa48455e8dddfaeb7882"
+version = "22f35cf1a4bf2492f1fe387c03e0db9b3d8daff9"
 
 [env.agent.harness.policy]
 summarize_at_tokens = 80000
