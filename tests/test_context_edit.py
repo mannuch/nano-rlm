@@ -273,6 +273,10 @@ def test_cap_output_keeps_head_and_tail_under_the_limit():
     floor = cap_output(text, base_tokens=20_000, limit=16_000, ledger_index=7)
     assert len(floor) < 1_000
 
+    # With no room left, a short output is shown whole, not as overlapping halves.
+    short = "x" * 400
+    assert cap_output(short, base_tokens=20_000, limit=16_000, ledger_index=7) == short
+
 
 def test_dumps_and_loads_round_trip_and_escape_fake_headers():
     fake = f"[[ctx {context_api.NONCE} new]]"
