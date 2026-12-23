@@ -696,7 +696,8 @@ def reserve(limit: int) -> int:
 def cap_output(text: str, *, base_tokens: int, limit: int, ledger_index: int) -> str:
     """``text`` cut to its head and tail so that a context of ``base_tokens`` plus it
     stays a reserve under ``limit``, keeping at least ``OUTPUT_FLOOR_TOKENS``. The agent
-    always sees the result it asked for, and the full text stays at ``ledger_index``."""
+    always sees the result it asked for, and the full text stays at ``ledger_index``. A
+    text no longer than its cut version, note included, is returned whole."""
     room = limit - reserve(limit) - base_tokens
     if (len(text) + 3) // 4 <= room:
         return text
@@ -704,12 +705,13 @@ def cap_output(text: str, *, base_tokens: int, limit: int, ledger_index: int) ->
     head = text[: keep // 2]
     tail = text[len(text) - keep // 2 :]
     cut = (len(text) - len(head) - len(tail) + 3) // 4
-    return (
+    capped = (
         f"{head}\n[... ~{cut:,} tokens of this output cut to keep your context under "
         f"its {limit:,}-token limit; the full output is ledger message {ledger_index}. "
         "Narrow the command (head, grep, a count) or free room with rlm.context ...]\n"
         f"{tail}"
     )
+    return min(text, capped, key=len)
 
 
 def rollback_target(limit: int, rollbacks_since_edit: int) -> int:
