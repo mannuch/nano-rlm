@@ -789,35 +789,15 @@ def fixed_tokens(
     return round(tokens * size(fixed) / total)
 
 
-def largest_editable(
-    indices: Sequence[int],
-    messages: Sequence[dict],
-    *,
-    tokens: int,
-    locked: set[int],
-    count: int = 5,
-) -> list[tuple[int, str, int]]:
-    """The ``count`` largest messages an edit can remove or shrink, as ``(index,
-    role, estimated tokens)``, largest first."""
-    per_char = tokens / (size(messages) or 1)
-    sizes = [
-        (index, message.get("role") or "?", round(per_char * size([message])))
-        for index, message in _editable(indices, messages)
-        if index not in locked
-    ]
-    return sorted(sizes, key=lambda item: -item[2])[:count]
-
-
 def limit_notice(
     dropped: Sequence[tuple[int, dict]],
     *,
     limit: int,
     final: bool,
     fixed: int | None = None,
-    largest: Sequence[tuple[int, str, int]] = (),
 ) -> tuple[dict, dict]:
-    """The runtime notice a rollback leaves: what was dropped, where the room is, and
-    what to do now."""
+    """The runtime notice a rollback leaves: what was dropped, how much no edit can
+    free, and what to do now."""
     lines = []
     for index, message in dropped:
         call = _call_text(message)
@@ -849,18 +829,12 @@ def limit_notice(
             f"About {fixed:,} of the {limit:,} tokens are fixed: the system prompt and "
             "the current request, which no edit removes."
         )
-    if largest:
-        room.append(
-            "Largest messages you can drop or shorten: "
-            + ", ".join(
-                f"message {index} ({role}, ~{tokens:,} tokens)"
-                for index, role, tokens in largest
-            )
-            + "."
-        )
     how = (
-        "Load, edit and save in one cell, and don't print the whole context: printed "
-        "output is added to it."
+        "In one cell, replace everything but your last few turns with a single note "
+        '(`ctx = await rlm.context.load(); ctx[:-6] = [{"text": ...}]; await '
+        "rlm.context.save(ctx)`), and merge your earlier notes into it. Dropping a few "
+        "large messages frees too little. Don't print the context: printed output is "
+        "added to it."
     )
     action = (
         "This is your final turn: free room with rlm.context now, or the session ends. "

@@ -483,8 +483,8 @@ def test_budget_line_reminds_as_the_context_fills(session):
     assert line(300).endswith("; past 25% of the limit]")
     assert line(310) == "\n\n[context: ~310/1,000 tokens; ~0 fixed]"
     assert "; past 50% of the limit: finish the step you are on" in line(600)
-    assert "; past 75% of the limit: replace settled work" in line(760)
-    assert line(920).endswith("; close to the limit: free room with rlm.context now]")
+    assert "; past 75% of the limit: replace all but your last few turns" in line(760)
+    assert "; close to the limit: replace all but your last few turns" in line(920)
     assert line(100) == "\n\n[context: ~100/1,000 tokens; ~0 fixed]"
     assert line(300).endswith("; past 25% of the limit]")
     # A large recent output widens the warning band.

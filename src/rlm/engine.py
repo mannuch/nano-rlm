@@ -49,7 +49,6 @@ from rlm.context_edit import (
     EditPlan,
     cap_output,
     fixed_tokens,
-    largest_editable,
     limit_notice,
     plan_rollback,
     rollback_target,
@@ -184,8 +183,9 @@ WAIT_SCHEMA = {
 
 _MARK_ADVICE = {
     0.25: "",
-    0.5: ": finish the step you are on, then replace settled work with a note",
-    0.75: ": replace settled work with a note now",
+    0.5: ": finish the step you are on, then replace all but your last few turns with "
+    "one note",
+    0.75: ": replace all but your last few turns with one note now",
 }
 """What the edit-mode budget line adds as the context crosses each share of its limit."""
 
@@ -1680,7 +1680,10 @@ class RLMEngine:
             self._budget_marks = crossed
             largest = max(self._recent_outputs, default=0)
             if limit - tokens < max(0.1 * limit, 2 * largest):
-                note = "; close to the limit: free room with rlm.context now"
+                note = (
+                    "; close to the limit: replace all but your last few turns with one "
+                    "note now"
+                )
             elif fresh:
                 mark = max(fresh)
                 note = f"; past {round(100 * mark)}% of the limit{_MARK_ADVICE[mark]}"
@@ -1752,9 +1755,6 @@ class RLMEngine:
             limit=limit,
             final=final,
             fixed=fixed_tokens(
-                kept_indices, kept_messages, tokens=kept_tokens, locked=locked
-            ),
-            largest=largest_editable(
                 kept_indices, kept_messages, tokens=kept_tokens, locked=locked
             ),
         )
