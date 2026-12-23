@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from rlm.history import History
+
 
 async def test_writes_files(run_agent):
     outcome = await run_agent(
@@ -106,3 +108,37 @@ async def test_work_continues_past_a_compaction(run_agent):
     )
     assert outcome.read("answer.txt") == "marmalade", outcome.describe()
     assert outcome.snapshot["metrics"]["num_compactions"] >= 1, outcome.describe()
+
+
+async def test_work_continues_from_an_edited_context(run_agent):
+    log = [f"entry {number:04} nothing to report" for number in range(400)]
+    log[217] = "entry 0217 the code word is marmalade"
+    outcome = await run_agent(
+        "Use three separate tool calls. First run `cat log.txt && rm log.txt` in a shell, "
+        "print all of its output, and find the code word in it. Then use rlm.context to "
+        "replace that output in your context with a note holding the code word. Then write "
+        "the code word to answer.txt.",
+        files={"log.txt": "\n".join(log) + "\n"},
+        policy={
+            "compaction": False,
+            "context_edits": True,
+            "summarize_at_tokens": 40000,
+        },
+    )
+    assert outcome.read("answer.txt") == "marmalade", outcome.describe()
+    assert outcome.snapshot["metrics"]["num_context_edits"] >= 1, outcome.describe()
+    # The output was in the agent's context, and the one it finished with no longer
+    # holds it.
+    windows = History(outcome.session_dir).windows
+    assert "entry 0300" in str(windows[0].messages), outcome.describe()
+    assert "entry 0300" not in str(windows[-1].messages), outcome.describe()
+    # A call made after the edit wrote the answer.
+    types = [record.get("type") for record in outcome.records]
+    later = outcome.records[types.index("context_edit") :]
+    assert any(
+        "answer.txt" in call["function"]["arguments"]
+        for record in later
+        if record.get("type") == "assistant"
+        for call in record["message"].get("tool_calls") or ()
+    ), outcome.describe()
+    assert "compaction" in outcome.edges(), outcome.edges()
