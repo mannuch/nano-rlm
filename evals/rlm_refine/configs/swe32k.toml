@@ -1,0 +1,103 @@
+# SWE-bench Pro V2 outside HARD-51, at a 32k-token limit, with compaction: the other 80 tasks, 2 rollouts each.
+# The gate and main files together hold 100 tasks: a seeded random draw, spread over the
+# repositories, from the tasks whose reference patch changes at least 100 lines.
+#
+#   uv run vf-eval @ configs/swe32k.toml
+model = "thinkingmachines/inkling-2-small-flex"
+num_rollouts = 2
+
+[env.taskset]
+id = "swebench-pro"
+tasks = [
+    "instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan",
+    "instance_NodeBB__NodeBB-767973717be700f46f06f3e7f4fc550c63509046-vnan",
+    "instance_NodeBB__NodeBB-bd80d36e0dcf78cd4360791a82966078b3a07712-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+    "instance_ansible__ansible-189fcb37f973f0b1d52b555728208eeb9a6fce83-v906c969b551b346ef54a2c0b41e04f632b7b73c2",
+    "instance_ansible__ansible-622a493ae03bd5e5cf517d336fc426e9d12208c7-v906c969b551b346ef54a2c0b41e04f632b7b73c2",
+    "instance_ansible__ansible-949c503f2ef4b2c5d668af0492a5c0db1ab86140-v0f01c69f1e2528b935359cfe578530722bca2c59",
+    "instance_ansible__ansible-984216f52e76b904e5b0fa0fb956ab4f1e0a7751-v1055803c3a812189a1133297f7f5468579283f86",
+    "instance_ansible__ansible-bf98f031f3f5af31a2d78dc2f0a58fe92ebae0bb-v1055803c3a812189a1133297f7f5468579283f86",
+    "instance_ansible__ansible-d30fc6c0b359f631130b0e979d9a78a7b3747d48-v1055803c3a812189a1133297f7f5468579283f86",
+    "instance_ansible__ansible-d58e69c82d7edd0583dd8e78d76b075c33c3151e-v173091e2e36d38c978002990795f66cfc0af30ad",
+    "instance_ansible__ansible-ecea15c508f0e081525be036cf76bbb56dbcdd9d-vba6da65a0f3baefda7a058ebbd0a8dcafb8512f5",
+    "instance_element-hq__element-web-776ffa47641c7ec6d142ab4a47691c30ebf83c2e",
+    "instance_element-hq__element-web-9a31cd0fa849da810b4fac6c6c015145e850b282-vnan",
+    "instance_element-hq__element-web-aec454dd6feeb93000380523cbb0b3681c0275fd-vnan",
+    "instance_element-hq__element-web-ec0f940ef0e8e3b61078f145f34dc40d1938e6c5-vnan",
+    "instance_element-hq__element-web-f63160f38459fb552d00fcc60d4064977a9095a6-vnan",
+    "instance_element-hq__element-web-fe14847bb9bb07cab1b9c6c54335ff22ca5e516a-vnan",
+    "instance_flipt-io__flipt-0b119520afca1cf25c470ff4288c464d4510b944",
+    "instance_flipt-io__flipt-406f9396ad65696d58865b3a6283109cd4eaf40e",
+    "instance_flipt-io__flipt-9d25c18b79bc7829a6fb08ec9e8793d5d17e2868",
+    "instance_flipt-io__flipt-aebaecd026f752b187f11328b0d464761b15d2ab",
+    "instance_flipt-io__flipt-b68b8960b8a08540d5198d78c665a7eb0bea4008",
+    "instance_flipt-io__flipt-c154dd1a3590954dfd3b901555fc6267f646a289",
+    "instance_flipt-io__flipt-cd2f3b0a9d4d8b8a6d3d56afab65851ecdc408e8",
+    "instance_flipt-io__flipt-db1c3b100e231c62f0c90c2ab037614f20a2a63b",
+    "instance_flipt-io__flipt-dbe263961b187e1c5d7fe34c65b000985a2da5a0",
+    "instance_flipt-io__flipt-ebb3f84c74d61eee4d8c6875140b990eee62e146",
+    "instance_flipt-io__flipt-ee02b164f6728d3227c42671028c67a4afd36918",
+    "instance_flipt-io__flipt-f1bc91a1b999656dbdb2495ccb57bf2105b84920",
+    "instance_future-architect__vuls-1832b4ee3a20177ad313d806983127cb6e53f5cf",
+    "instance_future-architect__vuls-3f8de0268376e1f0fa6d9d61abb0d9d3d580ea7d",
+    "instance_future-architect__vuls-436341a4a522dc83eb8bddd1164b764c8dd6bc45",
+    "instance_future-architect__vuls-457a3a9627fb9a0800d0aecf1d4713fb634a9011",
+    "instance_future-architect__vuls-6682232b5c8a9d08c0e9f15bd90d41bff3875adc",
+    "instance_future-architect__vuls-83bcca6e669ba2e4102f26c4a2b52f78c7861f1a",
+    "instance_future-architect__vuls-dc496468b9e9fb73371f9606cdcdb0f8e12e70ca",
+    "instance_future-architect__vuls-e049df50fa1eecdccc5348e27845b5c783ed7c76-v73dc95f6b90883d8a87e01e5e9bb6d3cc32add6d",
+    "instance_future-architect__vuls-e3c27e1817d68248043bd09d63cc31f3344a6f2c",
+    "instance_future-architect__vuls-f6cc8c263dc00329786fa516049c60d4779c4a07",
+    "instance_gravitational__teleport-10123c046e21e1826098e485a4c2212865a49d9f",
+    "instance_gravitational__teleport-3a5c1e26394df2cb4fb3f01147fb9979662972c5-vee9b09fb20c43af7e520f57e9239bbcf46b7113d",
+    "instance_gravitational__teleport-3fa6904377c006497169945428e8197158667910-v626ec2a48416b10a88641359a169d99e935ff037",
+    "instance_gravitational__teleport-3ff19cf7c41f396ae468797d3aeb61515517edc9-vee9b09fb20c43af7e520f57e9239bbcf46b7113d",
+    "instance_gravitational__teleport-78b0d8c72637df1129fb6ff84fc49ef4b5ab1288",
+    "instance_gravitational__teleport-8302d467d160f869b77184e262adbe2fbc95d9ba-vce94f93ad1030e3136852817f2423c1b3ac37bc4",
+    "instance_gravitational__teleport-ad41b3c15414b28a6cec8c25424a19bfa7abd0e9-vee9b09fb20c43af7e520f57e9239bbcf46b7113d",
+    "instance_gravitational__teleport-c782838c3a174fdff80cafd8cd3b1aa4dae8beb2",
+    "instance_gravitational__teleport-e6681abe6a7113cfd2da507f05581b7bdf398540-v626ec2a48416b10a88641359a169d99e935ff037",
+    "instance_gravitational__teleport-fb0ab2b9b771377a689fd0d0374777c251e58bbf",
+    "instance_internetarchive__openlibrary-09865f5fb549694d969f0a8e49b9d204ef1853ca-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+    "instance_internetarchive__openlibrary-123e6e5e1c85b9c07d1e98f70bfc480bc8016890-v2733ff199fb72f0d033a30dc62cb0a4742e3a7f4",
+    "instance_internetarchive__openlibrary-1be7de788a444f6255e89c10ef6aa608550604a8-v29f82c9cf21d57b242f8d8b0e541525d259e2d63",
+    "instance_internetarchive__openlibrary-3aeec6afed9198d734b7ee1293f03ca94ff970e1-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+    "instance_internetarchive__openlibrary-5fb312632097be7e9ac6ab657964af115224d15d-v0f5aece3601a5b4419f7ccec1dbda2071be28ee4",
+    "instance_internetarchive__openlibrary-7bf3238533070f2d24bafbb26eedf675d51941f6-v08d8e8889ec945ab821fb156c04c7d2e2810debb",
+    "instance_internetarchive__openlibrary-7c8dc180281491ccaa1b4b43518506323750d1e4-v298a7a812ceed28c4c18355a091f1b268fe56d86",
+    "instance_internetarchive__openlibrary-7edd1ef09d91fe0b435707633c5cc9af41dedddf-v76304ecdb3a5954fcf13feb710e8c40fcf24b73c",
+    "instance_internetarchive__openlibrary-9bdfd29fac883e77dcbc4208cab28c06fd963ab2-v76304ecdb3a5954fcf13feb710e8c40fcf24b73c",
+    "instance_internetarchive__openlibrary-e390c1212055dd84a262a798e53487e771d3fb64-v8717e18970bcdc4e0d2cea3b1527752b21e74866",
+    "instance_internetarchive__openlibrary-f8cc11d9c1575fdba5ac66aee0befca970da8d64-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+    "instance_navidrome__navidrome-27875ba2dd1673ddf8affca526b0664c12c3b98b",
+    "instance_navidrome__navidrome-31799662706fedddf5bcc1a76b50409d1f91d327",
+    "instance_navidrome__navidrome-5001518260732e36d9a42fb8d4c054b28afab310",
+    "instance_navidrome__navidrome-55bff343cdaad1f04496f724eda4b55d422d7f17",
+    "instance_navidrome__navidrome-6bd4c0f6bfa653e9b8b27cfdc2955762d371d6e9",
+    "instance_navidrome__navidrome-b65e76293a917ee2dfc5d4b373b1c62e054d0dca",
+    "instance_navidrome__navidrome-c90468b895f6171e33e937ff20dc915c995274f0",
+    "instance_protonmail__webclients-1917e37f5d9941a3459ce4b0177e201e2d94a622",
+    "instance_protonmail__webclients-3a6790f480309130b5d6332dce6c9d5ccca13ee3",
+    "instance_protonmail__webclients-8be4f6cb9380fcd2e67bcb18cef931ae0d4b869c",
+    "instance_protonmail__webclients-bf2e89c0c488ae1a87d503e5b09fe9dd2f2a635f",
+    "instance_protonmail__webclients-c6f65d205c401350a226bb005f42fac1754b0b5b",
+    "instance_protonmail__webclients-d3e513044d299d04e509bf8c0f4e73d812030246",
+    "instance_protonmail__webclients-dfe5604193d63bfcb91ce60d62db2f805c43bf11",
+    "instance_protonmail__webclients-f080ffc38e2ad7bddf2e93e5193e82c20c7a11e7",
+    "instance_qutebrowser__qutebrowser-16de05407111ddd82fa12e54389d532362489da9-v363c8a7e5ccdf6968fc7ab84a2053ac78036691d",
+    "instance_qutebrowser__qutebrowser-3fd8e12949b8feda401930574facf09dd4180bba",
+    "instance_qutebrowser__qutebrowser-9b71c1ea67a9e7eb70dd83214d881c2031db6541-v363c8a7e5ccdf6968fc7ab84a2053ac78036691d",
+    "instance_qutebrowser__qutebrowser-bedc9f7fadf93f83d8dee95feeecb9922b6f063f-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+    "instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf",
+]
+
+[env.agent.harness]
+id = "rlm-refine"
+version = "b0f2ebcecde06ebe36c8795999e6ad3808616af3"
+
+[env.agent.harness.policy]
+summarize_at_tokens = 32000
+delegation_prompt = true
+
+[env.agent.runtime]
+type = "prime"

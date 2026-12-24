@@ -73,8 +73,9 @@ Smoke check: rollouts finish and have a reward, and longer tasks show
 
 ## SWE-bench Pro
 
-The `swe*.toml` configs run prime-envs' SWE-bench Pro V2 taskset on the 51-task HARD-51
-subset (`subset = "hard51"`):
+The `swe*.toml` configs run prime-envs' SWE-bench Pro V2 taskset. These use its 51-task
+HARD-51 subset (`subset = "hard51"`); the `swe32k*.toml` ones use other tasks, at a 32k
+limit, and are described under "Context edits A/B":
 
 - `configs/swe_smoke.toml`: 3 tasks
 - `configs/swe.toml`: 5 tasks with 2 rollouts each (10 rollouts per run) to keep cost
@@ -90,7 +91,7 @@ uv run vf-eval @ configs/swe.toml
 - **Grading:** the V2 protocol runs the agent offline. The agent's changes to the
   repository are captured as a diff and replayed in a fresh box, where the upstream
   verifier runs. nano-rlm's install runs during setup, which stays online.
-- **Compaction threshold:** the SWE configs compact at 80k tokens, not 25k like TBLite. At
+- **Compaction threshold:** the HARD-51 configs compact at 80k tokens, not 25k like TBLite. At
   25k, a few source files filled the context. The agent then re-read them after every
   compaction until it ran out of its 1M-token budget: two of three smoke tasks never got
   past this.
@@ -120,6 +121,7 @@ matches its compaction config apart from the policy (`compaction = false`,
 | Pilot | `pilot_25k.toml`, `pilot_16k.toml` (compaction only, 30 tasks x 3) | Rollout noise, how often the context reaches the threshold, and whether 16k already breaks the baseline. It sets the margin and task count for the full run |
 | Pilot, edits | `pilot_16k_edits.toml` (the same 30 tasks x 3 in edit mode) | An early paired read against `pilot_16k.toml`, and edit-mode failure modes, before the full run |
 | Full | `tblite.toml` vs `tblite_edits.toml` (or a 16k pair if the pilot says so); `swe.toml` vs `swe_edits.toml` | Reward and cost |
+| Tight limit | `swe32k_gate.toml` vs `swe32k_gate_edits.toml` (20 tasks x 2), then `swe32k.toml` vs `swe32k_edits.toml` (80 more x 2) | Reward and cost at 32k, on SWE-bench Pro tasks outside HARD-51 |
 
 The tight condition is 16k, not lower, because about 7k tokens of every request are fixed:
 the system prompt alone is about 24k characters. At 12k, edit-mode agents had 3-5k
@@ -146,9 +148,32 @@ uv run python compare.py --metric=cost compaction=... edits=...
 - **Budget.** Both arms share `max_total_tokens`. An early edit re-bills the rest of the
   context, so compare `max_total_tokens` stops too.
 - **SWE.** Its reward is near ceiling at 5 x 2; read it for cost and failure modes only.
+- **32k tasks.** The two `swe32k` pairs hold 100 tasks: a seeded random draw, spread over
+  the repositories, from the 258 tasks outside HARD-51 whose reference patch changes at
+  least 100 lines. Continue past the gate only if at most a quarter of rollouts in either
+  arm stop on `max_total_tokens`, there are no new error types, and under 20% of saves are
+  rejected. Decide without looking at reward; then the gate's rollouts count too, and
+  `cat` joins an arm's two `traces.jsonl` files for `compare.py`.
 
 The edit-mode arms also report `num_context_edits`, `num_context_rollbacks` and
 `context_edit_tokens_removed` per arm in `compare.py`'s last table.
+
+### Results
+
+Edit mode minus compaction with `inkling-2-small-flex`, 2 rollouts per task, with 95%
+intervals:
+
+| condition | reward | cost per rollout | `max_total_tokens` stops (compaction / edits) |
+|---|---|---|---|
+| HARD-51, 80k limit | -0.02 (-0.11 to +0.06) | -$0.014 (-$0.022 to -$0.006) | 3 / 1 of 102 |
+| 100 tasks outside HARD-51, 32k limit | -0.015 (-0.045 to +0.020) | -$0.001 (-$0.005 to +$0.003) | 6 / 4 of 200 |
+
+- Reward is a tie in both. Edit mode is cheaper at 80k, but not at 32k.
+- The 32k tasks are too easy to show a reward gain: compaction solves 93% of rollouts.
+- The edit-mode prompt was written after studying rollouts on HARD-51. The 32k tasks were
+  new to it.
+- Compaction's summary call often misses the provider's prompt cache, so the cost
+  differences depend on the provider.
 
 ## Comparing runs
 
