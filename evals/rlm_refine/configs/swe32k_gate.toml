@@ -1,0 +1,43 @@
+# SWE-bench Pro V2 outside HARD-51, at a 32k-token limit, with compaction: 20-task gate, 2 rollouts each.
+# The gate and main files together hold 100 tasks: a seeded random draw, spread over the
+# repositories, from the tasks whose reference patch changes at least 100 lines.
+#
+#   uv run vf-eval @ configs/swe32k_gate.toml
+model = "thinkingmachines/inkling-2-small-flex"
+num_rollouts = 2
+
+[env.taskset]
+id = "swebench-pro"
+tasks = [
+    "instance_NodeBB__NodeBB-a5afad27e52fd336163063ba40dcadc80233ae10-vd59a5728dfc977f44533186ace531248c2917516",
+    "instance_ansible__ansible-b2a289dcbb702003377221e25f62c8a3608f0e89-v173091e2e36d38c978002990795f66cfc0af30ad",
+    "instance_ansible__ansible-c616e54a6e23fa5616a1d56d243f69576164ef9b-v1055803c3a812189a1133297f7f5468579283f86",
+    "instance_element-hq__element-web-2760bfc8369f1bee640d6d7a7e910783143d4c5f-vnan",
+    "instance_element-hq__element-web-880428ab94c6ea98d3d18dcaeb17e8767adcb461-vnan",
+    "instance_flipt-io__flipt-c6a7b1fd933e763b1675281b30077e161fa115a1",
+    "instance_flipt-io__flipt-e50808c03e4b9d25a6a78af9c61a3b1616ea356b",
+    "instance_flipt-io__flipt-f36bd61fb1cee4669de1f00e59da462bfeae8765",
+    "instance_future-architect__vuls-50580f6e98eeb36f53f27222f7f4fdfea0b21e8d",
+    "instance_future-architect__vuls-54e73c2f5466ef5daec3fb30922b9ac654e4ed25",
+    "instance_future-architect__vuls-878c25bf5a9c9fd88ac32eb843f5636834d5712d",
+    "instance_gravitational__teleport-c1b1c6a1541c478d7777a48fca993cc8206c73b9",
+    "instance_gravitational__teleport-dd3977957a67bedaf604ad6ca255ba8c7b6704e9",
+    "instance_internetarchive__openlibrary-0a90f9f0256e4f933523e9842799e39f95ae29ce-v76304ecdb3a5954fcf13feb710e8c40fcf24b73c",
+    "instance_internetarchive__openlibrary-8a9d9d323dfcf2a5b4f38d70b1108b030b20ebf3-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+    "instance_navidrome__navidrome-9c3b4561652a15846993d477003e111f0df0c585",
+    "instance_navidrome__navidrome-fa85e2a7816a6fe3829a4c0d8e893e982b0985da",
+    "instance_protonmail__webclients-01ea5214d11e0df8b7170d91bafd34f23cb0f2b1",
+    "instance_protonmail__webclients-b9387af4cdf79c2cb2a221dea33d665ef789512e",
+    "instance_qutebrowser__qutebrowser-66cfa15c372fa9e613ea5a82d3b03e4609399fb6-v363c8a7e5ccdf6968fc7ab84a2053ac78036691d",
+]
+
+[env.agent.harness]
+id = "rlm-refine"
+version = "b0f2ebcecde06ebe36c8795999e6ad3808616af3"
+
+[env.agent.harness.policy]
+summarize_at_tokens = 32000
+delegation_prompt = true
+
+[env.agent.runtime]
+type = "prime"
