@@ -172,8 +172,12 @@ intervals:
 - The 32k tasks are too easy to show a reward gain: compaction solves 93% of rollouts.
 - The edit-mode prompt was written after studying rollouts on HARD-51. The 32k tasks were
   new to it.
-- Compaction's summary call often misses the provider's prompt cache, so the cost
-  differences depend on the provider.
+- Both comparisons ran with `tool_choice="none"` on compaction's summary request (up to
+  `b0f2ebc`). Prime Inference then renders the prompt without its tool block, so none of
+  the 873 summary calls hit the prompt cache, which added about $0.007 to each compaction
+  rollout. Had they hit it, edit mode minus compaction would be about -$0.007 (-$0.014 to
+  +$0.001) at 80k and +$0.006 (+$0.002 to +$0.011) at 32k. These are estimates from the
+  traces, not a new run.
 
 ## Comparing runs
 
@@ -200,7 +204,9 @@ Every config uses `thinkingmachines/inkling-2-small-flex`. Runs before it used
 `deepseek/deepseek-v4.1-flash`, which Prime Inference has since retired, so don't compare
 results across the switch, and read the figures above as from that model.
 
-A task model must honor `tool_choice="none"`, which nano-rlm's compaction calls rely on.
-`deepseek/deepseek-v4-flash` on Prime Inference ignores it: in an earlier run, 184 of 610
-of those calls came back as tool calls, and 9 of 100 rollouts stopped with
-`compaction_failed`.
+A task model must answer compaction's summary request with text. The request allows tool
+calls, so that it hits the prompt cache, and a reply that calls a tool is resampled up to
+`max_compaction_attempts` times. A model that often calls tools there can run out of
+attempts: in an earlier run with `deepseek/deepseek-v4-flash`, 184 of 610 of those calls
+came back as tool calls, and 9 of 100 rollouts stopped with `compaction_failed`. Check
+that stop when switching models.
