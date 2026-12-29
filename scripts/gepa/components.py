@@ -128,7 +128,8 @@ ROLES: dict[str, str] = {
     "context_edits": (
         "the 'Managing your context' section shown in edit mode: how the agent reads and "
         "edits its own context with rlm.context, the rules a save must keep, what an edit "
-        "costs, how much to replace in one edit, when, and what the note must hold"
+        "costs, how much to replace in one edit, when, and what the note must hold; it "
+        "contains `<context_limit>` where what happens at the limit is inserted"
     ),
 }
 

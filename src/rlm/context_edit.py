@@ -54,7 +54,7 @@ class Budget:
     tokens: int | None
     """The live context's size in tokens, from the last request's usage."""
     limit: int | None
-    """Size at which the engine rolls back; ``None`` when no limit is known."""
+    """Size at which the engine compacts or rolls back; ``None`` when no limit is known."""
 
 
 @dataclass
