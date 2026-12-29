@@ -347,7 +347,7 @@ def _cell(code: str, id: str) -> DummyMessage:
 def _config(split: bool = False, **policy: Any) -> RuntimeConfig:
     config = make_runtime_config(
         policy=ExecutionPolicy(
-            compaction=False,
+            compaction=policy.pop("compaction", False),
             context_edits=True,
             summarize_at_tokens=policy.pop("limit", 50_000),
             max_depth=0,
@@ -491,9 +491,104 @@ def test_budget_line_reminds_as_the_context_fills(session):
     assert "close to the limit" in line(500, output=300)
 
 
-def test_edit_mode_replaces_compaction():
-    with pytest.raises(ValueError, match="replaces compaction"):
-        ExecutionPolicy(context_edits=True)
+DROP_ALL = (
+    "ctx = await rlm.context.load()\nawait rlm.context.save([{'text': 'my note'}])\n"
+)
+
+
+async def test_edit_mode_compacts_at_the_limit_and_locks_the_summary(session):
+    client = _Client(
+        [
+            (_cell("print('a')", "c1"), 100),
+            (_cell("print('b')", "c2"), 900),
+            (DummyMessage(content="SUMMARY of the task"), 900),
+            (_cell(DROP_ALL, "c3"), 100),
+            (DummyMessage(content="done"), 100),
+        ]
+    )
+    config = _config(limit=500, compaction=True)
+    engine = RLMEngine(client=client, session=session, runtime_config=config)  # type: ignore
+
+    result = await engine.run("keep printing")
+
+    assert result.answer == "done"
+    system = client.calls[0]["messages"][0]["content"]
+    assert "replaces the whole context" in system
+    assert "rolled back out of the context" not in system
+    # The summary request holds the turn that reached the limit.
+    summarized = client.calls[2]["messages"]
+    assert [m.get("tool_call_id") for m in summarized if m["role"] == "tool"] == [
+        "c1",
+        "c2",
+    ]
+    # Dropping everything keeps the summary: it is where the request now lives.
+    after_edit = client.calls[4]["messages"]
+    assert [m["role"] for m in after_edit[:3]] == ["system", "user", "user"]
+    assert sum("SUMMARY of the task" in str(m["content"]) for m in after_edit) == 1
+    assert sum("my note" in str(m["content"]) for m in after_edit) == 1
+
+    metrics = engine.execution_snapshot()["metrics"]
+    assert metrics["num_compactions"] == 1
+    assert metrics["num_context_edits"] == 1
+    assert metrics["num_context_rollbacks"] == 0
+    reasons = [w.reason for w in History(session.dir).windows]
+    assert reasons == ["start", "compaction", "edit"]
+    await engine.aclose()
+
+
+async def test_edit_mode_measures_the_edited_context_before_compacting(session):
+    client = _Client(
+        [
+            (_cell("print('X' * 3000)", "c1"), 100),
+            (_cell(EDIT, "c2"), 900),
+            (DummyMessage(content="done"), 300),
+        ]
+    )
+    config = _config(limit=850, compaction=True)
+    engine = RLMEngine(client=client, session=session, runtime_config=config)  # type: ignore
+
+    assert (await engine.run("read and tidy up")).answer == "done"
+    metrics = engine.execution_snapshot()["metrics"]
+    assert (metrics["num_context_edits"], metrics["num_compactions"]) == (1, 0)
+    await engine.aclose()
+
+
+async def test_edit_mode_rolls_back_once_compactions_are_spent(session):
+    client = _Client(
+        [
+            (_cell("print('a')", "c1"), 900),
+            (DummyMessage(content="SUMMARY"), 900),
+            (_cell("print('b')", "c2"), 900),
+            (DummyMessage(content="done"), 100),
+        ]
+    )
+    config = _config(limit=500, compaction=True, max_compactions=1)
+    engine = RLMEngine(client=client, session=session, runtime_config=config)  # type: ignore
+
+    assert (await engine.run("go")).answer == "done"
+    metrics = engine.execution_snapshot()["metrics"]
+    assert metrics["num_compactions"] == 1
+    assert metrics["num_context_rollbacks"] == 1
+    assert any("SUMMARY" in str(m["content"]) for m in client.calls[3]["messages"])
+    await engine.aclose()
+
+
+async def test_provider_overflow_in_edit_mode_compacts_when_allowed(session):
+    client = _Client(
+        [
+            (_cell("print('a')", "c1"), 100),
+            _overflow(),
+            (DummyMessage(content="SUMMARY"), 100),
+            (DummyMessage(content="done"), 100),
+        ]
+    )
+    config = _config(compaction=True)
+    engine = RLMEngine(client=client, session=session, runtime_config=config)  # type: ignore
+
+    assert (await engine.run("go")).answer == "done"
+    metrics = engine.execution_snapshot()["metrics"]
+    assert (metrics["num_compactions"], metrics["num_context_rollbacks"]) == (1, 0)
+    await engine.aclose()
 
 
 async def test_an_output_that_would_overflow_is_cut_not_rolled_back(session):

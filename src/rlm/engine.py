@@ -995,7 +995,7 @@ class RLMEngine:
             if msg.content:
                 self._prompt_reply_text = msg.content
 
-            if self.context_edits and self._ran_into_window(
+            if self._rolls_back() and self._ran_into_window(
                 response.choices[0].finish_reason, usage
             ):
                 # The reply ran into the window: it is logged, then rolled back out
@@ -1316,19 +1316,25 @@ class RLMEngine:
             if tool_name == "wait":
                 self._deliver_supervisor_input(include_queue=True, notify=False)
                 messages = self.session.messages
-            if context_tokens is not None and self.summarize_at_tokens is not None:
+            if (
+                context_tokens is not None
+                and self.summarize_at_tokens is not None
+                and self._rolls_back()
+            ):
                 if context_tokens >= self.summarize_at_tokens and (
                     not self._roll_back_context(context_tokens)
                 ):
                     self._metrics.stop_reason = "compaction_failed"
                     final_text = "[context exhausted: no room was freed]"
                     break
-            if self._should_compact(messages, usage, content):
+            if self._should_compact(messages, usage, content, context_tokens):
                 try:
                     await self._compact_branch(
                         messages,
                         turn,
-                        context_tokens=usage.total + estimated_tokens(content),
+                        context_tokens=context_tokens
+                        if context_tokens is not None
+                        else usage.total + estimated_tokens(content),
                     )
                 except CompactionFailed as error:
                     self._metrics.stop_reason = (
@@ -1537,6 +1543,11 @@ class RLMEngine:
             or self._metrics.num_compactions < self.max_compactions
         )
 
+    def _rolls_back(self) -> bool:
+        """Whether a full context is rolled back: edit mode, when the engine may not
+        compact."""
+        return self.context_edits and not self._can_compact()
+
     def _spent_tree_cap(self) -> str | None:
         """The stop_reason of a spent tree budget, or None. Live supervisor totals
         cover the whole tree; without a supervisor this engine is the whole tree."""
@@ -1554,8 +1565,14 @@ class RLMEngine:
         return None
 
     def _should_compact(
-        self, messages: list[dict], usage: TokenUsage, extra_text: str = ""
+        self,
+        messages: list[dict],
+        usage: TokenUsage,
+        extra_text: str = "",
+        context_tokens: int | None = None,
     ) -> bool:
+        """``context_tokens`` is the context's size when an edit made it differ from
+        ``usage`` plus ``extra_text``."""
         if self.summarize_at_tokens is None or not self._can_compact():
             return False
         # A spent tree cap stops the session next iteration: don't burn a model
@@ -1565,7 +1582,11 @@ class RLMEngine:
             return False
         if not compactable(messages):
             return False
-        tokens = usage.total + estimated_tokens(extra_text)
+        tokens = (
+            context_tokens
+            if context_tokens is not None
+            else usage.total + estimated_tokens(extra_text)
+        )
         return tokens >= self.summarize_at_tokens
 
     def _ran_into_window(self, finish_reason: str | None, usage: TokenUsage) -> bool:
@@ -1629,6 +1650,8 @@ class RLMEngine:
                 "tokens_after": plan.tokens_after,
             }
         )
+        # A summary request may fall back to this prefix, without the in-flight call.
+        self._last_good = len(messages)
         self._context_edits.applied(plan, notes)
         self._semantic_edges.record_context_edit(
             self._invocation_id, edit_only=edit_only
@@ -1875,7 +1898,7 @@ class RLMEngine:
         try:
             response, usage = await self._call_model(messages)
         except APIStatusError as error:
-            if self.context_edits and is_context_overflow(error):
+            if self._rolls_back() and is_context_overflow(error):
                 return await self._complete_after_rollbacks(error)
             # Reactive compaction needs no discovered threshold: the overflow
             # itself is the signal.
@@ -2132,6 +2155,8 @@ class RLMEngine:
             reason="compaction",
         )
         self._last_good = len(self.session.messages)
+        # The summary now carries the current request, so no edit may drop it.
+        self._current_prompt = self.session.context_indices[-1]
         self._compacted = True
         self._semantic_edges.finish_compaction(compaction.compaction_id, "completed")
 
@@ -2297,6 +2322,7 @@ class RLMEngine:
             vision=self.vision,
             network_guidance=self.network_guidance,
             context_edits=self.context_edits,
+            compaction=self.compaction,
             active_tools=active_tools,
             shell_skills=get_installed_skills(),
             skill_docs=[self._kernel_skill_doc(doc) for doc in skill_docs],

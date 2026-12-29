@@ -123,6 +123,7 @@ class SemanticEdgeTracker:
                 edge
                 for edge in compaction.pending_edges
                 if edge.source_request_id != compaction.source_request_id
+                or edge.type != "continuation"
             )
         else:
             inbound = session.pending_edges

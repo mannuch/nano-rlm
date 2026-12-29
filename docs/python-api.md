@@ -183,7 +183,7 @@ A record holds `i` (the message's ledger index), `role`, `text` and `tokens` (th
 
 `save` raises `ValueError` naming the rule a record breaks, so the cell can fix it:
 
-- The current request (`locked`) can move, is put back if left out, and cannot change.
+- The current request, or the summary that replaced it in a compaction (`locked`), can move, is put back if left out, and cannot change.
 - A save that grows the context must stay under the limit.
 
 A tool call and its results stay together, and a save that splits them is repaired rather than refused: a result dropped while its call stays becomes a stub naming its ledger index (a result no longer than the stub stays as it is), a result kept while its call is dropped becomes a note holding its text, and a call's results move back to directly after it, so anything placed between them ends up after the results. The `context_edit` ledger record lists the repairs.

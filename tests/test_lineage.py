@@ -117,6 +117,28 @@ def test_completed_compaction_links_summary_to_resumed_request():
     ]
 
 
+def test_a_compaction_right_after_an_edit_keeps_the_edit_edges():
+    lineage = SemanticEdgeTracker()
+    lineage.register_session("root", parent_session_id=None)
+    editing = _finish(lineage, "root")
+    lineage.record_context_edit("root", edit_only=True)
+    compaction = lineage.begin_compaction("root")
+    summary = lineage.start_request("root", compaction_id=compaction.compaction_id)
+    lineage.finish_request(summary)
+    lineage.finish_compaction(compaction.compaction_id, "completed")
+    resumed = _finish(lineage, "root")
+
+    assert [
+        (e["source_request_id"], e["target_request_id"], e["type"])
+        for e in lineage.snapshot()["edges"]
+    ] == [
+        (editing, summary, "compaction_attempt"),
+        (editing, summary, "compaction"),
+        (editing, summary, "context_edit"),
+        (summary, resumed, "compaction"),
+    ]
+
+
 def test_compaction_consumes_restored_edges_but_preserves_late_returns():
     lineage = SemanticEdgeTracker()
     lineage.register_session("root", parent_session_id=None)

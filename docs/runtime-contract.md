@@ -60,10 +60,10 @@ The only process environment variable is `RLM_HOME` (default `~/.rlm`): the root
 | `summary_budget_tokens` | 24,576 | Longest accepted summary reply, reasoning included, capped at half a known window; a longer one is an unusable attempt, and a summary request that would leave less room is trimmed first |
 | `max_compactions` | null | Compactions per session |
 | `max_compaction_attempts` | 5 | Summary attempts within one compaction. Training mode uses one |
-| `context_edits` | false | Edit mode: the agent manages its own context with `rlm.context`, and the newest turns are rolled back at the limit instead of compacting. Requires `compaction: false` ([Edit mode](context.md#edit-mode)) |
+| `context_edits` | false | Edit mode: the agent manages its own context with `rlm.context`. At the limit the engine compacts, or with `compaction: false` rolls back the newest turns ([Edit mode](context.md#edit-mode)) |
 | `max_context_edits` | null | Accepted context edits per agent |
 | `context_edit_min_tokens` | 0 | Smallest estimated reduction an edit must make to be accepted |
-| `max_context_rollbacks` | 50 | Rollbacks per agent; at the limit after the last one, the agent gets one final turn, and the run ends with `compaction_failed` if it frees no room |
+| `max_context_rollbacks` | 50 | Rollbacks per agent, in edit mode when the engine may not compact; at the limit after the last one, the agent gets one final turn, and the run ends with `compaction_failed` if it frees no room |
 | `allow_git` | false | Lift the guard that refuses Git commands reaching beyond the current branch (other refs, branch and tag listings, `clone`, `fetch`, `pull`) |
 | `vision` | false | The model reads images: images a tool call shows (`attach_image(path, ...)`, image display output, MCP image blocks; up to 10 MiB of image file bytes in total per tool call) are sent as image parts in the tool response with its original tool call ID. Off, the result keeps a text pointer per image, naming an attached image's file |
 | `network_guidance` | true | Keep the prompt guidance that assumes outbound network access: installing extra kernel packages, and the online-solutions clause of the Git guard. Set it to false on a box with no network |
@@ -80,7 +80,7 @@ With `training_mode` enabled, an empty reply with a normal stop and no tool call
 
 The guide distinguishes Python state from supervisor-owned resources and explains waiting, completion, history, jobs and subscriptions. Delegation guidance appears only when IPython and recursion are both available.
 
-`prompt_overrides` replaces named runtime texts for every engine in the tree. The names are the keys of `rlm.prompt.DEFAULT_PROMPTS`: the system prompt's `task` line and the `repl_doctrine` and `delegation_doctrine` paragraphs; the reference sections they sit in (`runtime_reference`, `delegation_reference`, `history`, `harness_api`); the compaction text `checkpoint`; and `context_edits`, the section that teaches `rlm.context` in [edit mode](context.md#edit-mode). Unknown names and empty texts are rejected, as is a text that drops a marker the runtime fills in (`<repl_doctrine>` inside `runtime_reference`, `<delegation_doctrine>` inside `delegation_reference`). `system_prompt_path` still replaces the task role entirely. The `session/close` snapshot lists the overridden names under `limits.prompt_overrides`. [Prompt optimization](prompt-optimization.md) searches for better texts.
+`prompt_overrides` replaces named runtime texts for every engine in the tree. The names are the keys of `rlm.prompt.DEFAULT_PROMPTS`: the system prompt's `task` line and the `repl_doctrine` and `delegation_doctrine` paragraphs; the reference sections they sit in (`runtime_reference`, `delegation_reference`, `history`, `harness_api`); the compaction text `checkpoint`; and `context_edits`, the section that teaches `rlm.context` in [edit mode](context.md#edit-mode). Unknown names and empty texts are rejected, as is a text that drops a marker the runtime fills in (`<repl_doctrine>` inside `runtime_reference`, `<delegation_doctrine>` inside `delegation_reference`, `<context_limit>` inside `context_edits`). `system_prompt_path` still replaces the task role entirely. The `session/close` snapshot lists the overridden names under `limits.prompt_overrides`. [Prompt optimization](prompt-optimization.md) searches for better texts.
 
 ## Steering
 
@@ -118,7 +118,7 @@ Each call also carries a private `X-ACP-Model-Request-ID`. Responses publish spa
 | `agent_message` | A delivered instruction, or an inbox event the agent explicitly read; an unread count alone creates none |
 | `compaction` | A compaction call; in [edit mode](context.md#edit-mode), from the request whose tool call edited the context |
 | `context_edit` | In edit mode, alongside `compaction`, when that tool call did nothing but edit the context (its cell printed nothing) |
-| `context_rollback` | In edit mode, from each request whose turn a rollback at the limit removed from the context, into the next request |
+| `context_rollback` | In edit mode without compaction, from each request whose turn a rollback at the limit removed from the context, into the next request |
 | `compaction_attempt` | A summary attempt branching from the agent's work |
 | `format_violation` | The terminal unusable summary; retained for zero-reward training |
 

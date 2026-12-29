@@ -169,6 +169,7 @@ outputs in files you read selectively; their answers are summaries."""
 # Reference sections carry a `<name>` line where the matching doctrine text is inserted.
 REPL_DOCTRINE_SLOT = "<repl_doctrine>"
 DELEGATION_DOCTRINE_SLOT = "<delegation_doctrine>"
+CONTEXT_LIMIT_SLOT = "<context_limit>"
 
 RUNTIME_PROMPT = """## Runtime and ownership
 You have a persistent IPython REPL as your execution environment. Each `ipython` tool call
@@ -471,12 +472,11 @@ the problem. After writing or editing a package, `rlm.harness.load_skills("<name
 the entry describes how to use the tool; the package is the code."""
 
 CONTEXT_EDITS_PROMPT = """## Managing your context
-Your context is yours to manage: nothing compacts it for you. Each tool result ends with
+Your context is yours to manage. Each tool result ends with
 `[context: ~N/M tokens; ~F fixed]`: your context's size, its limit, and the part no edit
 can remove (this system prompt and the current request), so you have about M - F tokens
 to work in. A tool result that would leave too little room is cut to its head and tail,
-with the full output kept in the ledger. At the limit your newest turns are rolled back out
-of the context and you are told to free room; if you then free none, the session ends.
+with the full output kept in the ledger. <context_limit>
 
 Edit it from ipython. `ctx = await rlm.context.load()` returns the messages you can edit,
 oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, `tokens` (the
@@ -530,6 +530,14 @@ copy the specifics exactly, and be generous: it is small next to what it replace
 Below half the limit, just work. Past half, finish the step you are on, then compact; past
 three quarters, compact before any other work. Afterwards you should be well under half."""
 
+ROLLBACK_AT_LIMIT_PROMPT = """Nothing compacts it for you: at the limit
+your newest turns are rolled back out of the context and you are told to free room; if you
+then free none, the session ends."""
+
+COMPACTION_AT_LIMIT_PROMPT = """At the limit the
+engine replaces the whole context, your notes and last turns included, with one summary.
+The current request is then part of that summary, which no edit can remove or change."""
+
 HARNESS_SPAWN_HINT = (
     "(invoke a spec by turning it into a concise task prompt and spawning with "
     "`await rlm.agent.spawn(task, name=...)`; collect the answer with `await child.result()`)"
@@ -552,6 +560,7 @@ DEFAULT_PROMPTS: dict[str, str] = {
 REQUIRED_PROMPT_MARKERS: dict[str, tuple[str, ...]] = {
     "runtime_reference": (REPL_DOCTRINE_SLOT,),
     "delegation_reference": (DELEGATION_DOCTRINE_SLOT,),
+    "context_edits": (CONTEXT_LIMIT_SLOT,),
 }
 """Substrings an override must keep for the runtime to fill it in."""
 
@@ -629,6 +638,7 @@ def build_system_prompt(
     vision: bool = False,
     network_guidance: bool = True,
     context_edits: bool = False,
+    compaction: bool = True,
     active_tools: list[BuiltinTool],
     shell_skills: list[str] | None = None,
     skill_docs: list["SkillDoc"] | None = None,
@@ -709,7 +719,14 @@ def build_system_prompt(
         if vision:
             parts.append(VISION_PROMPT)
         if context_edits:
-            parts.append(texts["context_edits"])
+            parts.append(
+                texts["context_edits"].replace(
+                    CONTEXT_LIMIT_SLOT,
+                    COMPACTION_AT_LIMIT_PROMPT
+                    if compaction
+                    else ROLLBACK_AT_LIMIT_PROMPT,
+                )
+            )
         if can_delegate:
             parts.append(
                 texts["delegation_reference"].replace(

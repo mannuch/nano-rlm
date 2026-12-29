@@ -1,0 +1,22 @@
+# SWE-bench Pro V2 HARD-51 at a 32k-token limit, in edit mode, rolling back at the limit: 51 tasks, 2 rollouts each.
+#
+#   uv run vf-eval @ configs/hard32k_edits.toml
+model = "thinkingmachines/inkling-2-small-flex"
+num_rollouts = 2
+
+[env.taskset]
+id = "swebench-pro"
+subset = "hard51"
+
+[env.agent.harness]
+id = "rlm-refine"
+version = "a9f4675f581d15787b21579da06075098599e198"
+
+[env.agent.harness.policy]
+compaction = false
+context_edits = true
+summarize_at_tokens = 32000
+delegation_prompt = true
+
+[env.agent.runtime]
+type = "prime"
