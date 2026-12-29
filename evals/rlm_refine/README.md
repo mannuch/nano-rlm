@@ -188,6 +188,35 @@ intervals:
   +$0.001) at 80k and +$0.006 (+$0.002 to +$0.011) at 32k. These are estimates from the
   traces, not a new run. The `hard32k*.toml` configs pin a commit with this fixed.
 
+#### What edit mode does at the limit
+
+The `hard32k*.toml` configs: HARD-51 at a 32k limit, 51 tasks x 2, so 102 rollouts per arm,
+with `inkling-2-small-flex` and the summary cache fix:
+
+| | compaction | edits, roll back | edits, compact |
+|---|---|---|---|
+| Solved | 77 | 73 | 75 |
+| Cost per rollout | $0.087 | $0.099 | $0.070 |
+| `max_total_tokens` stops | 5 | 15 | 3 |
+| Compactions or rollbacks per rollout | 6.9 | 4.5 | 2.6 |
+| Accepted edits per rollout | - | 12.4 | 5.8 |
+
+Paired by task, with 95% intervals:
+
+| difference | reward | cost per rollout |
+|---|---|---|
+| edits, compact - compaction | -0.02 (-0.09 to +0.05) | -$0.017 (-$0.024 to -$0.011) |
+| edits, compact - edits, roll back | +0.02 (-0.08 to +0.12) | -$0.029 (-$0.039 to -$0.020) |
+| edits, roll back - compaction | -0.04 (-0.15 to +0.07) | +$0.012 (+$0.003 to +$0.021) |
+
+- **In edit mode, prefer compacting at the limit** (`compaction = true`, the default). It is
+  the cheapest arm, below compaction alone on 42 of 51 tasks. More than half of that saving
+  is fewer summaries; the rest is shorter runs.
+- Rolling back costs more than compaction alone and runs out of token budget most often.
+- Reward doesn't separate the arms. Compacting in edit mode could still be up to 9 points
+  worse than compaction alone, or 5 better.
+- This is one model at one limit, on the tasks whose rollouts shaped the edit-mode prompt.
+
 ## Comparing runs
 
 Run the same tasks under each arm, then compare pass rates per task (paired by task), not
