@@ -75,7 +75,7 @@ Smoke check: rollouts finish and have a reward, and longer tasks show
 
 The `swe*.toml` configs run prime-envs' SWE-bench Pro V2 taskset. These use its 51-task
 HARD-51 subset (`subset = "hard51"`); the `swe32k*.toml` ones use other tasks, at a 32k
-limit, and are described under "Context edits A/B":
+limit. Those and the `hard32k*.toml` configs are described under "Context edits A/B":
 
 - `configs/swe_smoke.toml`: 3 tasks
 - `configs/swe.toml`: 5 tasks with 2 rollouts each (10 rollouts per run) to keep cost
@@ -91,7 +91,7 @@ uv run vf-eval @ configs/swe.toml
 - **Grading:** the V2 protocol runs the agent offline. The agent's changes to the
   repository are captured as a diff and replayed in a fresh box, where the upstream
   verifier runs. nano-rlm's install runs during setup, which stays online.
-- **Compaction threshold:** the HARD-51 configs compact at 80k tokens, not 25k like TBLite. At
+- **Compaction threshold:** the `swe*.toml` configs on HARD-51 compact at 80k tokens, not 25k like TBLite. At
   25k, a few source files filled the context. The agent then re-read them after every
   compaction until it ran out of its 1M-token budget: two of three smoke tasks never got
   past this.
@@ -122,6 +122,7 @@ matches its compaction config apart from the policy (`compaction = false`,
 | Pilot, edits | `pilot_16k_edits.toml` (the same 30 tasks x 3 in edit mode) | An early paired read against `pilot_16k.toml`, and edit-mode failure modes, before the full run |
 | Full | `tblite.toml` vs `tblite_edits.toml` (or a 16k pair if the pilot says so); `swe.toml` vs `swe_edits.toml` | Reward and cost |
 | Tight limit | `swe32k_gate.toml` vs `swe32k_gate_edits.toml` (20 tasks x 2), then `swe32k.toml` vs `swe32k_edits.toml` (80 more x 2) | Reward and cost at 32k, on SWE-bench Pro tasks outside HARD-51 |
+| Fallback | `hard32k.toml` vs `hard32k_edits.toml` vs `hard32k_edits_compact.toml` (HARD-51 x 2) | What edit mode should do when the context fills up anyway: roll back or compact |
 
 The tight condition is 16k, not lower, because about 7k tokens of every request are fixed:
 the system prompt alone is about 24k characters. At 12k, edit-mode agents had 3-5k
@@ -155,6 +156,14 @@ uv run python compare.py --metric=cost compaction=... edits=...
   rejected. Decide without looking at reward; then the gate's rollouts count too, and
   `cat` joins an arm's two `traces.jsonl` files for `compare.py`.
 
+- **Fallback arms.** `hard32k_edits.toml` rolls back at the limit (`compaction = false`)
+  and `hard32k_edits_compact.toml` compacts there (`compaction = true`). Run the first 10
+  tasks of the new arm as a gate, `vf-eval @ configs/hard32k_edits_compact.toml -n 10 -s True`,
+  and continue under the same rules as the 32k gate. In that arm `num_compactions` counts
+  the times the agent did not free room in time, so read it beside `num_context_edits`: a
+  softer landing may make agents edit less. With 51 tasks, expect to see only reward
+  differences of about 8 points or more.
+
 The edit-mode arms also report `num_context_edits`, `num_context_rollbacks` and
 `context_edit_tokens_removed` per arm in `compare.py`'s last table.
 
@@ -177,7 +186,7 @@ intervals:
   the 873 summary calls hit the prompt cache, which added about $0.007 to each compaction
   rollout. Had they hit it, edit mode minus compaction would be about -$0.007 (-$0.014 to
   +$0.001) at 80k and +$0.006 (+$0.002 to +$0.011) at 32k. These are estimates from the
-  traces, not a new run.
+  traces, not a new run. The `hard32k*.toml` configs pin a commit with this fixed.
 
 ## Comparing runs
 
