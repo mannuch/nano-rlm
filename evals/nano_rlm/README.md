@@ -138,7 +138,31 @@ Inkling 2 Mini at low reasoning effort, `training_mode = true`, and a 32k limit.
   reach it.
 
 Both draws are random with a fixed seed. Look at how often tasks reach the limit, and how
-often one rollout solves a task and the other doesn't: RL learns only from the second kind.
+often one rollout solves a task and the other doesn't: GRPO skips groups whose rollouts all
+get the same reward.
+
+Results at nano-rlm `1989514` (no errors in any run):
+
+| | Gate: 10 tasks x 2 | | Main: 40 tasks x 2 | |
+|---|---|---|---|---|
+| | compaction | edits | compaction | edits |
+| Solved | 13 of 20 | 11 of 20 | 21 of 80 | 28 of 80 |
+| Cost per rollout | $0.007 | $0.009 | $0.018 | $0.018 |
+| Rollouts that reached 32k | 7 | 6 | 52 | 29 |
+| Compactions | 15 | 8 | 182 | 86 |
+| Edits (rejected) | - | 15 (0) | - | 171 (1) |
+| Tasks with one solved, one failed | 1 of 10 | 1 of 10 | 3 of 40 | 2 of 40 |
+
+- **Reward:** on the main tasks edits solve more, by 0.09 (95% interval +0.01 to +0.18), at
+  the same cost. Treat it as a lead, not a result: it rests on 7 tasks that differ, the gate
+  pointed the other way, and on the 28 tasks where compaction reached the limit the interval
+  includes zero (+0.05, -0.02 to +0.16).
+- **Few tasks can teach anything.** Over all four rollouts, 24 of the 40 tasks were never
+  solved and 9 always were. At a group size of 8, about a quarter of groups would mix solved
+  and failed rollouts (11% to 40%).
+- **Many never-solved tasks can't be solved from the prompt.** In all 8 of the 24 that were
+  read, the hidden tests need something the prompt doesn't state, such as an exact error
+  message, a renamed function or a module name. Screen for this before training.
 
 ## Context edits A/B
 
