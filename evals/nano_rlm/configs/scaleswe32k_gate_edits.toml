@@ -1,6 +1,5 @@
 # ScaleSWE at a 32k-token limit, in edit mode, compacting at the limit: 10-task gate, 2 rollouts each.
-# The gate and main files together hold 50 tasks, a seeded random draw from the whole set. The model,
-# effort and `training_mode` are the ones RL would start from.
+# The tasks are a seeded random draw from the whole set. The model, effort and `training_mode` are the ones RL would start from.
 #
 #   uv run vf-eval @ configs/scaleswe32k_gate_edits.toml
 model = "thinkingmachines/inkling-2-mini-flex"

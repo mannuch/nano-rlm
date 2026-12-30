@@ -131,13 +131,14 @@ The `scaleswe32k*.toml` configs measure the model and settings an RL run would s
 Inkling 2 Mini at low reasoning effort, `training_mode = true`, and a 32k limit. The
 `*_edits.toml` ones add edit mode, compacting at the limit.
 
-- `configs/scaleswe32k_gate.toml` and `scaleswe32k_gate_edits.toml`: 10 tasks, 2 rollouts
-  each. Run these first.
-- `configs/scaleswe32k.toml` and `scaleswe32k_edits.toml`: 40 more tasks, 2 rollouts each.
+- `configs/scaleswe32k_gate.toml` and `scaleswe32k_gate_edits.toml`: 10 tasks drawn from the
+  whole set, 2 rollouts each. Only a third of these rollouts reached the limit.
+- `configs/scaleswe32k.toml` and `scaleswe32k_edits.toml`: 40 tasks, 2 rollouts each, drawn
+  from the 6,184 tasks whose reference patch changes at least 100 lines, so that more of them
+  reach it.
 
-All 50 tasks are one seeded random draw from the whole set, so they show what training would
-see: how often tasks reach the limit, and how often one rollout solves a task and the other
-doesn't.
+Both draws are random with a fixed seed. Look at how often tasks reach the limit, and how
+often one rollout solves a task and the other doesn't: RL learns only from the second kind.
 
 ## Context edits A/B
 
