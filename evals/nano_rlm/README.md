@@ -164,6 +164,28 @@ Results at nano-rlm `1989514` (no errors in any run):
   read, the hidden tests need something the prompt doesn't state, such as an exact error
   message, a renamed function or a module name. Screen for this before training.
 
+### Screening tasks
+
+Many ScaleSWE tasks can't be solved from their issue: the hidden tests need an exact message
+or name that only the fix's author would know, or a data file that isn't there when the tests
+run (the grader deletes new files under `tests/`). `screen_scaleswe.py` has a model read each
+task's issue, tests and reference fix, and flags these:
+
+```bash
+uv run python screen_scaleswe.py verdicts.jsonl --min-lines 100 --limit 200
+```
+
+It costs about $0.0017 per task. Checked against the 50 tasks above, four rollouts each:
+
+| | Tuning half | Held-out half |
+|---|---|---|
+| Never-solved tasks flagged | 13 of 13 | 13 of 14 |
+| Solved tasks wrongly flagged | 0 of 11 | 1 of 12 |
+
+Of the 40 main tasks it keeps 15: 6 with both solved and failed rollouts, 9 always solved, and
+7 that reach the 32k limit with compaction. So it removes tasks nobody can pass, but not ones
+that are too easy.
+
 ## Context edits A/B
 
 Compares nano-rlm's two ways of handling a full context on the same commit: `compaction`
