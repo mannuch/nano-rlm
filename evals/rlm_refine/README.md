@@ -29,6 +29,21 @@ This is its own uv project, not a dependency group of nano-rlm. The verifiers co
 needs pins `mcp==2.0.0`, which conflicts with nano-rlm's `mcp<2`. On the host, nano-rlm
 isn't installed at all; it's installed only inside each sandbox.
 
+### In a trainer
+
+The package itself depends only on verifiers. The tasksets, and the verifiers commit the
+evals here use, are in the `dev` dependency group, so prime-rl can install the harness from
+git and bring its own of both. Verifiers has since moved evals into prime-rl and dropped
+`vf-eval`, so this project's verifiers pin is behind the trainer's; the harness works on
+both.
+
+To train, set `training_mode = true` in the harness `policy` table: a compaction gets one
+attempt, and an unusable summary or an empty reply stops the rollout with `format_violation`.
+In edit mode, set the trainer's `seq_len` to about twice the context limit. A sample can run
+past the limit by the length of the reply or summary that ends it. In the 32k runs below,
+cutting samples at 32,768 tokens would have dropped 56% of the summary tokens, and at 65,536
+under 1%.
+
 ## Setup
 
 From this directory:

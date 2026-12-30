@@ -15,12 +15,13 @@ SESSION_METADATA_KEY = "ai.prime.rlm/session-v1"
 
 STATE_DIR = "/tmp/rlm-refine-state"
 
-# nano-rlm stop reasons that truncate the rollout, as verifiers stop conditions.
+# nano-rlm stop reasons that cut the rollout short, as verifiers stop conditions.
 TRUNCATION_STOPS = {
     "max_total_tokens": "max_total_tokens",
     "max_total_turns": "max_turns",
     "token_budget": "max_output_tokens",
     "compaction_failed": "compaction_failed",
+    "format_violation": "format_violation",
 }
 
 
