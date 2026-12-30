@@ -2,13 +2,16 @@
 
 This runs nano-rlm as a
 [verifiers v1](https://docs.primeintellect.ai/verifiers/v1/overview) harness, installed
-from a git commit, on two tasksets from prime-envs:
+from a git commit, on three tasksets from prime-envs:
 
 - [OpenThoughts TBLite](https://github.com/PrimeIntellect-ai/prime-envs/tree/main/environments/terminal/openthoughts_tblite):
   100 terminal tasks, each in its own prebuilt container and scored by the task's hidden
   pass/fail verifier.
 - [SWE-bench Pro V2](https://github.com/PrimeIntellect-ai/prime-envs/tree/main/environments/swe/swebench_pro):
   harder, long-context repository work. See "SWE-bench Pro" below.
+- [ScaleSWE](https://github.com/PrimeIntellect-ai/prime-envs/tree/main/environments/swe/scaleswe):
+  17,202 issue-resolving tasks in Python repositories, used for training. See "ScaleSWE"
+  below.
 
 It is how nano-rlm changes get A/B-tested on real tasks: each arm is a config that pins a
 nano-rlm commit and sets its policy, and `compare.py` pairs the arms by task.
@@ -23,7 +26,7 @@ over ACP.
 - It records nano-rlm's session metrics on the trace, such as `num_compactions` and
   `num_harness_writes`.
 
-The tasksets are prime-envs' own (`openthoughts-tblite`, `swebench-pro`).
+The tasksets are prime-envs' own (`openthoughts-tblite`, `swebench-pro`, `scaleswe`).
 
 This is its own uv project, not a dependency group of nano-rlm. The verifiers commit it
 needs pins `mcp==2.0.0`, which conflicts with nano-rlm's `mcp<2`. On the host, nano-rlm
@@ -121,6 +124,20 @@ fraction of the task's required tests that pass. Compare it too, with
 
 The traces record the captured diff in `info.model_patch`. Check in the smoke run that it
 holds only the agent's changes to the repository: nano-rlm's own files live under `/tmp`.
+
+## ScaleSWE
+
+The `scaleswe32k*.toml` configs measure the model and settings an RL run would start from:
+Inkling 2 Mini at low reasoning effort, `training_mode = true`, and a 32k limit. The
+`*_edits.toml` ones add edit mode, compacting at the limit.
+
+- `configs/scaleswe32k_gate.toml` and `scaleswe32k_gate_edits.toml`: 10 tasks, 2 rollouts
+  each. Run these first.
+- `configs/scaleswe32k.toml` and `scaleswe32k_edits.toml`: 40 more tasks, 2 rollouts each.
+
+All 50 tasks are one seeded random draw from the whole set, so they show what training would
+see: how often tasks reach the limit, and how often one rollout solves a task and the other
+doesn't.
 
 ## Context edits A/B
 
