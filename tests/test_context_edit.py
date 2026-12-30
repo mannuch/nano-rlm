@@ -514,7 +514,8 @@ async def test_edit_mode_compacts_at_the_limit_and_locks_the_summary(session):
     assert result.answer == "done"
     system = client.calls[0]["messages"][0]["content"]
     assert "replaces the whole context" in system
-    assert "rolled back out of the context" not in system
+    assert "rolled back out of" not in system
+    assert "cut to its head and tail" not in system
     # The summary request holds the turn that reached the limit.
     summarized = client.calls[2]["messages"]
     assert [m.get("tool_call_id") for m in summarized if m["role"] == "tool"] == [
@@ -539,12 +540,12 @@ async def test_edit_mode_compacts_at_the_limit_and_locks_the_summary(session):
 async def test_edit_mode_measures_the_edited_context_before_compacting(session):
     client = _Client(
         [
-            (_cell("print('X' * 3000)", "c1"), 100),
-            (_cell(EDIT, "c2"), 900),
+            (_cell("print('X' * 6000)", "c1"), 100),
+            (_cell(EDIT, "c2"), 2_100),
             (DummyMessage(content="done"), 300),
         ]
     )
-    config = _config(limit=850, compaction=True)
+    config = _config(limit=2_000, compaction=True)
     engine = RLMEngine(client=client, session=session, runtime_config=config)  # type: ignore
 
     assert (await engine.run("read and tidy up")).answer == "done"
@@ -610,6 +611,22 @@ async def test_an_output_that_would_overflow_is_cut_not_rolled_back(session):
     assert "overflow_rollback" not in [w.reason for w in history.windows]
     index = int(shown.split("ledger message ")[1].split(".")[0])
     assert history.messages[index]["content"].count("X") == 60_000
+    await engine.aclose()
+
+
+async def test_an_output_near_the_limit_is_whole_when_the_engine_can_compact(session):
+    client = _Client(
+        [
+            (_cell("print('X' * 6_000)", "c1"), 47_000),
+            (DummyMessage(content="done"), 100),
+        ]
+    )
+    config = _config(compaction=True)
+    engine = RLMEngine(client=client, session=session, runtime_config=config)  # type: ignore
+
+    assert (await engine.run("print near the limit")).answer == "done"
+    assert client.calls[1]["messages"][-1]["content"].count("X") == 6_000
+    assert engine.execution_snapshot()["metrics"]["num_compactions"] == 0
     await engine.aclose()
 
 

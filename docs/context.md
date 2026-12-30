@@ -38,13 +38,13 @@ Rewriting an assistant message removes its opaque provider reasoning (`reasoning
 
 ### At the limit
 
-The limit is `summarize_at_tokens`, or derived from the provider's advertised window as for compaction. A reserve under it, 2,048 tokens or an eighth of the limit if smaller, is kept for the agent's next reply. A tool result that would leave less is cut to its head and tail, keeping at least 128 tokens, with a note naming the ledger message that holds the full output: the agent always sees the result it asked for and can narrow the command or free room, and the ledger keeps the full result with the cut copy as its `context_message`.
-
-The context can still reach the limit after a tool result, the provider can reject a request as too long, or a reply can run into the window. What the engine does then depends on `compaction`.
+The limit is `summarize_at_tokens`, or derived from the provider's advertised window as for compaction. The context can reach it after a tool result, the provider can reject a request as too long, or a reply can run into the window. What the engine does then depends on `compaction`.
 
 **With compaction on**, it [compacts](#compaction) as it would outside edit mode. The summary covers the context as the agent last edited it, not what earlier edits removed, and replaces all of it, notes included. It is then the only place the current request is kept, so it takes the request's place as the message an edit can move but not change or drop. Compactions are counted in `num_compactions`, which in edit mode is how often the agent did not free room in time. Once `max_compactions` is spent, the engine rolls back instead.
 
 **With `compaction: false`**, it rolls back: it drops the newest model turns (each with its tool results) until the context is a reserve under the limit, keeping every user, parent and runtime message, and leaves one `<runtime_event kind="context_limit">` notice. The notice names what was dropped and warns that re-running it unchanged will overflow the context again, estimates how many tokens are fixed (the system prompt and the current request, which no edit removes), and tells it to replace everything but its last few turns with one note, in one cell and without printing the context, since printed output adds to it. The dropped turns still happened; their text stays in the ledger. The window's `reason` is `overflow_rollback`, and a `context_rollback` record lists the dropped indices. Each rollback past the third without an accepted edit drops a reserve deeper, down to a quarter of the limit. Once the agent has used its `max_context_rollbacks` (50 by default, counted over the whole run as in the CLM reference harness), the next time it reaches the limit it gets one final turn; if it still frees no room, the run ends with `compaction_failed`.
+
+So that one large output doesn't cost the agent its newest turns, a reserve under the limit, 2,048 tokens or an eighth of the limit if smaller, is kept while the engine rolls back. A tool result that would leave less is cut to its head and tail, keeping at least 128 tokens, with a note naming the ledger message that holds the full output. The ledger keeps the full result, with the cut copy as its `context_message`. While the engine can compact, results are not cut for the limit.
 
 ### Training
 

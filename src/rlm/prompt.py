@@ -475,8 +475,7 @@ CONTEXT_EDITS_PROMPT = """## Managing your context
 Your context is yours to manage. Each tool result ends with
 `[context: ~N/M tokens; ~F fixed]`: your context's size, its limit, and the part no edit
 can remove (this system prompt and the current request), so you have about M - F tokens
-to work in. A tool result that would leave too little room is cut to its head and tail,
-with the full output kept in the ledger. <context_limit>
+to work in. <context_limit>
 
 Edit it from ipython. `ctx = await rlm.context.load()` returns the messages you can edit,
 oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, `tokens` (the
@@ -530,9 +529,10 @@ copy the specifics exactly, and be generous: it is small next to what it replace
 Below half the limit, just work. Past half, finish the step you are on, then compact; past
 three quarters, compact before any other work. Afterwards you should be well under half."""
 
-ROLLBACK_AT_LIMIT_PROMPT = """Nothing compacts it for you: at the limit
-your newest turns are rolled back out of the context and you are told to free room; if you
-then free none, the session ends."""
+ROLLBACK_AT_LIMIT_PROMPT = """A tool result that would leave too little
+room is cut to its head and tail, with the full output kept in the ledger. Nothing
+compacts your context for you: at the limit your newest turns are rolled back out of it
+and you are told to free room; if you then free none, the session ends."""
 
 COMPACTION_AT_LIMIT_PROMPT = """At the limit the
 engine replaces the whole context, your notes and last turns included, with one summary.
