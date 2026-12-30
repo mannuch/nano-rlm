@@ -1274,7 +1274,7 @@ class RLMEngine:
                     edit_only=not tool_result.content.strip()
                     and not tool_result.images,
                 )
-            if self.context_edits and self.summarize_at_tokens is not None:
+            if self._rolls_back() and self.summarize_at_tokens is not None:
                 content = cap_output(
                     content,
                     base_tokens=(
