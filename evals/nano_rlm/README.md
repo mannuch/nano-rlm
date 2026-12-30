@@ -186,6 +186,23 @@ Of the 40 main tasks it keeps 15: 6 with both solved and failed rollouts, 9 alwa
 7 that reach the 32k limit with compaction. So it removes tasks nobody can pass, but not ones
 that are too easy.
 
+On fresh tasks, it called 115 of 200 fair. `configs/scaleswe32k_screened_edits.toml` runs 40 of
+those in edit mode, 4 rollouts each ($0.011 per rollout, no errors):
+
+| Of 40 tasks | Unscreened (2 rollouts in each arm) | Screened (4 in edit mode) |
+|---|---|---|
+| Never solved | 24 | 10 |
+| Some rollouts solved | 7 | 9 |
+| Always solved | 9 | 21 |
+
+- **Screening isn't enough to pick training tasks.** Only 9 of 40 can teach GRPO anything at
+  4 rollouts. An estimated third would at a group size of 8 (17% to 50%).
+- **Nothing cheap predicts the useful ones.** Over the 55 fair tasks with results, fix size,
+  files changed, issue length and test count barely separate them (AUC 0.49 to 0.62). It takes
+  rollouts of the model being trained.
+- **It misses some unfair tasks.** Of 6 never-solved ones read, 3 still have tests that
+  contradict the issue or the repository's own conventions.
+
 ## Context edits A/B
 
 Compares nano-rlm's two ways of handling a full context on the same commit: `compaction`
