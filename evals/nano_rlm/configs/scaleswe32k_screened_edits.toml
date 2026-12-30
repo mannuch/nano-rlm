@@ -1,0 +1,70 @@
+# ScaleSWE at a 32k-token limit, in edit mode, compacting at the limit: 40 screened tasks, 4 rollouts each.
+# A seeded random draw from the tasks that `screen_scaleswe.py` calls fair, out of 200 whose reference
+# patch changes at least 100 lines. None is in the other `scaleswe32k*.toml` configs.
+#
+#   uv run vf-eval @ configs/scaleswe32k_screened_edits.toml
+model = "thinkingmachines/inkling-2-mini-flex"
+num_rollouts = 4
+
+[sampling]
+temperature = 1.0
+reasoning_effort = "low"
+
+[env.taskset]
+id = "scaleswe"
+filter_fn = """lambda row: row['instance_id'] in (
+    'app-sre_qontract-reconcile_pr2303',
+    'app-sre_qontract-reconcile_pr647',
+    'arviz-devs_preliz_pr154',
+    'arviz-devs_preliz_pr356',
+    'arviz-devs_preliz_pr370',
+    'cucumber_gherkin_pr275',
+    'dantebben_nox-uv_pr61',
+    'delta-io_delta-sharing_pr217',
+    'facelessuser_coloraide_pr47',
+    'frictionlessdata_tabulator-py_pr289',
+    'geopandas_geopandas_pr2903',
+    'globus_globus-sdk-python_pr769',
+    'google_flatbuffers_pr6193',
+    'honeycombio_libhoney-py_pr97',
+    'hynek_environ-config_pr7',
+    'ikalnytskyi_picobox_pr16',
+    'jackdewinter_pymarkdown_pr1195',
+    'karpetrosyan_hishel_pr240',
+    'lancedb_lancedb_pr85',
+    'liormizr_s3path_pr163',
+    'mdomke_schwifty_pr154',
+    'mmaitre314_picklescan_pr40',
+    'more-itertools_more-itertools_pr537',
+    'octoenergy_tentaclio_pr188',
+    'omni-us_jsonargparse_pr652',
+    'openedx_edx-drf-extensions_pr324',
+    'opensanctions_rigour_pr79',
+    'pallets_jinja_pr1240',
+    'podhmo_dictknife_pr19',
+    'py-moneyed_py-moneyed_pr150',
+    'python-control_python-control_pr913',
+    'renanivo_pytest-testdox_pr93',
+    'sciunto-org_python-bibtexparser_pr53',
+    'scrapy_itemloaders_pr80',
+    'stanford-crfm_haliax_pr176',
+    'treasure-data_pytd_pr46',
+    'valohai_valohai-cli_pr157',
+    'valohai_valohai-cli_pr176',
+    'wbond_asn1crypto_pr205',
+    'workhorsy_py-cpuinfo_pr83',
+)"""
+
+[env.agent.harness]
+id = "nano-rlm"
+version = "198951432ff38e733e3b2cf22d93b232eae2d82b"
+
+[env.agent.harness.policy]
+training_mode = true
+compaction = true
+context_edits = true
+summarize_at_tokens = 32000
+delegation_prompt = true
+
+[env.agent.runtime]
+type = "prime"
