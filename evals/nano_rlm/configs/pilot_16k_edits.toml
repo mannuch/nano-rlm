@@ -11,7 +11,7 @@ shuffle = true
 id = "openthoughts-tblite"
 
 [env.agent.harness]
-id = "rlm-refine"
+id = "nano-rlm"
 version = "22f35cf1a4bf2492f1fe387c03e0db9b3d8daff9"
 
 [env.agent.harness.policy]

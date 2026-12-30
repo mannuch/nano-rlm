@@ -1,8 +1,8 @@
-# SWE-bench Pro V2 outside HARD-51, at a 32k-token limit, with compaction: the other 80 tasks, 2 rollouts each.
+# SWE-bench Pro V2 outside HARD-51, at a 32k-token limit, in edit mode: the other 80 tasks, 2 rollouts each.
 # The gate and main files together hold 100 tasks: a seeded random draw, spread over the
 # repositories, from the tasks whose reference patch changes at least 100 lines.
 #
-#   uv run vf-eval @ configs/swe32k.toml
+#   uv run vf-eval @ configs/swe32k_edits.toml
 model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 2
 
@@ -92,10 +92,12 @@ tasks = [
 ]
 
 [env.agent.harness]
-id = "rlm-refine"
+id = "nano-rlm"
 version = "b0f2ebcecde06ebe36c8795999e6ad3808616af3"
 
 [env.agent.harness.policy]
+compaction = false
+context_edits = true
 summarize_at_tokens = 32000
 delegation_prompt = true
 

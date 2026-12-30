@@ -13,7 +13,7 @@ from verifiers.v1.harnesses.utils.install import ensure_installed
 RUNTIME_METADATA_KEY = "ai.prime.rlm/runtime-v1"
 SESSION_METADATA_KEY = "ai.prime.rlm/session-v1"
 
-STATE_DIR = "/tmp/rlm-refine-state"
+STATE_DIR = "/tmp/nano-rlm-state"
 
 # nano-rlm stop reasons that cut the rollout short, as verifiers stop conditions.
 TRUNCATION_STOPS = {
@@ -33,7 +33,7 @@ class _SessionSnapshot(BaseModel):
     last_stop_reason: str | None = None
 
 
-class RlmRefineHarnessConfig(vf.HarnessConfig):
+class NanoRlmHarnessConfig(vf.HarnessConfig):
     repo: str = "https://github.com/mannuch/nano-rlm.git"
     version: str | None = None
     """The nano-rlm commit to install (required). A SHA: installs are cached by it."""
@@ -44,7 +44,7 @@ class RlmRefineHarnessConfig(vf.HarnessConfig):
     append_to_system_prompt: str | None = None
 
 
-class RlmRefineHarness(vf.ACPHarness[RlmRefineHarnessConfig]):
+class NanoRlmHarness(vf.ACPHarness[NanoRlmHarnessConfig]):
     APPENDS_SYSTEM_PROMPT = True
     SUPPORTS_MCP = True
 
@@ -135,7 +135,7 @@ class RlmRefineHarness(vf.ACPHarness[RlmRefineHarnessConfig]):
 
     def _install_dir(self) -> str:
         key = f"{self.config.repo}@{self.config.version}".encode()
-        return f"/tmp/rlm-refine-{hashlib.sha256(key).hexdigest()[:16]}"
+        return f"/tmp/nano-rlm-{hashlib.sha256(key).hexdigest()[:16]}"
 
     @staticmethod
     def _state(trace: vf.Trace) -> str:

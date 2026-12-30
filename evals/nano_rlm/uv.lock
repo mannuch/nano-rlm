@@ -2251,7 +2251,7 @@ wheels = [
 ]
 
 [[package]]
-name = "rlm-refine"
+name = "nano-rlm"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

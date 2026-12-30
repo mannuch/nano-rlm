@@ -1,4 +1,4 @@
-# rlm-refine
+# nano-rlm as an eval harness
 
 This runs nano-rlm as a
 [verifiers v1](https://docs.primeintellect.ai/verifiers/v1/overview) harness, installed
@@ -15,7 +15,7 @@ nano-rlm commit and sets its policy, and `compare.py` pairs the arms by task.
 
 ## What's in the package
 
-**`RlmRefineHarness`** installs nano-rlm from a git commit (`repo`, `version`) and runs it
+**`NanoRlmHarness`** installs nano-rlm from a git commit (`repo`, `version`) and runs it
 over ACP.
 
 - It sends two tables to nano-rlm unchanged: `policy` becomes runtime-v1 `policy`, and
