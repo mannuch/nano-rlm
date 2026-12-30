@@ -9,7 +9,7 @@ id = "swebench-pro"
 subset = "hard51"
 
 [env.agent.harness]
-id = "rlm-refine"
+id = "nano-rlm"
 version = "a9f4675f581d15787b21579da06075098599e198"
 
 [env.agent.harness.policy]

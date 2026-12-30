@@ -32,7 +32,7 @@ tasks = [
 ]
 
 [env.agent.harness]
-id = "rlm-refine"
+id = "nano-rlm"
 version = "b0f2ebcecde06ebe36c8795999e6ad3808616af3"
 
 [env.agent.harness.policy]

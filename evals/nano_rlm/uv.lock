@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12, <3.15"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -2251,17 +2251,25 @@ wheels = [
 ]
 
 [[package]]
-name = "rlm-refine"
+name = "nano-rlm"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "verifiers", extra = ["harbor"] },
+]
+
+[package.dev-dependencies]
+dev = [
     { name = "openthoughts-tblite" },
     { name = "swebench-pro" },
     { name = "verifiers", extra = ["harbor"] },
 ]
 
 [package.metadata]
-requires-dist = [
+requires-dist = [{ name = "verifiers", extras = ["harbor"] }]
+
+[package.metadata.requires-dev]
+dev = [
     { name = "openthoughts-tblite", git = "https://github.com/PrimeIntellect-ai/prime-envs?subdirectory=environments%2Fterminal%2Fopenthoughts_tblite&rev=7cba75640431e3d06fcf7ccc24b01a1ce2cc31ae" },
     { name = "swebench-pro", git = "https://github.com/PrimeIntellect-ai/prime-envs?subdirectory=environments%2Fswe%2Fswebench_pro&rev=7cba75640431e3d06fcf7ccc24b01a1ce2cc31ae" },
     { name = "verifiers", extras = ["harbor"], git = "https://github.com/PrimeIntellect-ai/verifiers?rev=1863cfbdc75aa3ce708f534cf633e69a5f08fdd6" },

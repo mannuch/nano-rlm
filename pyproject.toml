@@ -46,7 +46,7 @@ gepa = [
 ]
 
 [tool.ty.src]
-# evals/rlm_refine is its own uv project, type-checked against its own environment.
+# evals/nano_rlm is its own uv project, type-checked against its own environment.
 exclude = ["evals/"]
 
 [tool.ruff]
