@@ -481,8 +481,8 @@ Edit it from ipython. `ctx = await rlm.context.load()` returns the messages you 
 oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, `tokens` (the
 message's size, your reasoning and code included), and where they apply `call` (the code
 of your tool call), `reasoning`, `images`, `note` (a note you wrote), `runtime` (a runtime
-notice) and `locked` (the current request: it can move but stays as written). Change the
-list, then `await rlm.context.save(ctx)`, in the same cell:
+notice) and `locked` (the current request and any message sent to you since: it can move
+but stays as written). Change the list, then `await rlm.context.save(ctx)`, in the same cell:
 - leave a record out to drop it; a dropped tool result whose call you keep becomes a
   short stub, and a kept result whose call you drop becomes a note;
 - a turn is a call and its results: drop both. Your own reasoning and code often hold
@@ -509,8 +509,8 @@ ctx[:-6] = [{"text": "Task state: ... Checked: ... Ruled out: ... Changed: ... N
 await rlm.context.save(ctx)
 ```
 
-The current request stays even when you leave it out. Widen or narrow the slice to where
-the current step began; you need no listing of the messages first. Don't pick out the
+The current request, and any message sent to you since, stays even when you leave it out.
+Widen or narrow the slice to where the current step began; you need no listing of the messages first. Don't pick out the
 largest messages instead: the many small ones left behind keep the context nearly full,
 so you are back at the limit within a few calls, and each edit makes your next call
 re-read everything after the first message it changes. Keep an older message only when

@@ -179,11 +179,11 @@ ctx.insert(0, {"text": "LEDGER: parser fixed; --strict still unhandled"})
 await rlm.context.save(ctx)
 ```
 
-A record holds `i` (the message's ledger index), `role`, `text` and `tokens` (the whole message's estimated size, reasoning and call included, so a tool call whose `text` is empty can still be large), and when they apply `call` (the code of a tool call), `reasoning` (an assistant message's reasoning), `images` (how many images a message shows), `note` (a note the agent wrote), `runtime` (a runtime notice) and `locked` (the current request). Leaving a record out drops the message; changing `text`, `call` or `reasoning` rewrites it in place, keeping its role (an empty `reasoning` removes it); `"images": 0` drops its images; moving records reorders the context; a record with only `text` inserts a note.
+A record holds `i` (the message's ledger index), `role`, `text` and `tokens` (the whole message's estimated size, reasoning and call included, so a tool call whose `text` is empty can still be large), and when they apply `call` (the code of a tool call), `reasoning` (an assistant message's reasoning), `images` (how many images a message shows), `note` (a note the agent wrote), `runtime` (a runtime notice) and `locked` (the current request and any message sent since). Leaving a record out drops the message; changing `text`, `call` or `reasoning` rewrites it in place, keeping its role (an empty `reasoning` removes it); `"images": 0` drops its images; moving records reorders the context; a record with only `text` inserts a note.
 
 `save` raises `ValueError` naming the rule a record breaks, so the cell can fix it:
 
-- The current request, or the summary that replaced it in a compaction (`locked`), can move, is put back if left out, and cannot change.
+- The current request and any message sent since (a steer, a parent's instruction), or the summary that replaced them in a compaction (`locked`), can move, are put back if left out, and cannot change.
 - A save that grows the context must stay under the limit.
 
 A tool call and its results stay together, and a save that splits them is repaired rather than refused: a result dropped while its call stays becomes a stub naming its ledger index (a result no longer than the stub stays as it is), a result kept while its call is dropped becomes a note holding its text, and a call's results move back to directly after it, so anything placed between them ends up after the results. The `context_edit` ledger record lists the repairs.

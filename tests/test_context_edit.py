@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sys
@@ -417,6 +418,56 @@ async def test_an_accepted_edit_becomes_the_next_context(session, split):
         if e["target_request_id"] == edges[-1]["target_request_id"]
     }
     assert into_last == {"compaction", "context_edit"}
+    await engine.aclose()
+
+
+async def test_a_message_sent_mid_turn_outlives_an_edit_that_drops_everything(session):
+    wipe = _cell(
+        "ctx = await rlm.context.load()\n"
+        "print('locked:', [r['text'] for r in ctx if r.get('locked')])\n"
+        "ctx[:] = [{'text': 'note'}]\n"
+        "await rlm.context.save(ctx)",
+        "c1",
+    )
+    steers: list[asyncio.Task] = []
+
+    class SteeringClient(_Client):
+        async def create(self, **kwargs: Any) -> DummyResponse:
+            if not self.calls:
+                steers.append(asyncio.create_task(engine.steer("and answer this")))
+                await asyncio.sleep(0)
+            return await super().create(**kwargs)
+
+    client = SteeringClient(
+        [
+            (_cell("print('working')", "c0"), 100),
+            (wipe, 200),
+            (DummyMessage(content="first answer"), 100),
+            (wipe, 200),
+            (DummyMessage(content="second answer"), 100),
+        ]
+    )
+    engine = RLMEngine(client=client, session=session, runtime_config=_config())  # type: ignore
+
+    def users(call: int) -> list[str]:
+        sent = client.calls[call]["messages"]
+        return [m["content"] for m in sent if m["role"] == "user"]
+
+    assert (await engine.prompt("first task")).answer == "first answer"
+    assert await steers[0] == {"outcome": "injected"}
+    after_edit = users(2)
+    assert [t for t in after_edit if "note" not in t] == [
+        "first task",
+        "and answer this",
+    ]
+    assert (
+        "locked: ['first task', 'and answer this']"
+        in (client.calls[2]["messages"][-1]["content"])
+    )
+
+    # The next prompt is the current request, so the last one's messages can go.
+    assert (await engine.prompt("second task")).answer == "second answer"
+    assert [t for t in users(4) if "note" not in t] == ["second task"]
     await engine.aclose()
 
 

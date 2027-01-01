@@ -378,9 +378,10 @@ class RLMEngine:
         self._branch_start_turn: int = 0
         # The first line of every prompt, for the episode written at close.
         self._prompt_lines: list[str] = []
-        # Ledger index of the current prompt (the latest user or parent instruction),
-        # which a context edit may move but not change or drop.
-        self._current_prompt: int | None = None
+        # Ledger indices of the current request: the latest prompt and every user or
+        # parent message that arrived since. A context edit may move them but not
+        # change or drop them.
+        self._current_request: set[int] = set()
         self._started_at = time.time()
 
         self._active_tools: list[BuiltinTool] = []
@@ -445,6 +446,7 @@ class RLMEngine:
                 in_context=True,
             )
             self._steering_applied.append((index, message))
+            self._current_request.add(index)
             self._last_good = len(self.session.messages)
             self._steering_pending.pop(0)
             receipt.set_result({"outcome": "injected"})
@@ -541,7 +543,7 @@ class RLMEngine:
         last_good_before = self._last_good
         branch_start_before = self._branch_start_turn
         skills_before = (self._known_skills, list(self._new_skill_lines))
-        current_prompt_before = self._current_prompt
+        current_request_before = set(self._current_request)
         compacted_before = self._compacted
         final_turn_before = self._final_turn
         if self._context_edits is not None:
@@ -578,7 +580,7 @@ class RLMEngine:
                 in_context=True,
             )
             if message_type != "supervisor_notification":
-                self._current_prompt = self.session.message_count - 1
+                self._current_request = {self.session.message_count - 1}
             self._last_good = len(self.session.messages)
             result = await self._run_loop()
         except BaseException as exc:
@@ -617,7 +619,7 @@ class RLMEngine:
                     self._context_edits.discard()
                 self._branch_start_turn = branch_start_before
                 self._known_skills, self._new_skill_lines = skills_before
-                self._current_prompt = current_prompt_before
+                self._current_request = current_request_before
                 self._semantic_edges.restore(self._invocation_id, semantic_edges_before)
                 self._turn = turn_before
                 self._metrics.stop_reason = (
@@ -902,7 +904,7 @@ class RLMEngine:
                 agent=event.get("sender_id"),
                 kind="steer" if event.get("type") == "steer" else "instruction",
             )
-            self.session.log(
+            index = self.session.log(
                 {
                     "type": "parent_message",
                     "event_id": event["id"],
@@ -911,6 +913,7 @@ class RLMEngine:
                 },
                 in_context=True,
             )
+            self._current_request.add(index)
         if notify:
             notice = self._supervisor.inbox_notice(self._invocation_id)
             if notice:
@@ -1599,9 +1602,7 @@ class RLMEngine:
 
     def _locked_indices(self) -> set[int]:
         """Messages an edit may move but not change or drop: the current request."""
-        if self._current_prompt is None:
-            return set()
-        return {self._current_prompt} & set(self.session.context_indices)
+        return self._current_request & set(self.session.context_indices)
 
     def _apply_context_edit(self, plan: EditPlan, *, edit_only: bool) -> int | None:
         """Make a validated edit the context, before the editing cell's result is
@@ -2156,7 +2157,7 @@ class RLMEngine:
         )
         self._last_good = len(self.session.messages)
         # The summary now carries the current request, so no edit may drop it.
-        self._current_prompt = self.session.context_indices[-1]
+        self._current_request = {self.session.context_indices[-1]}
         self._compacted = True
         self._semantic_edges.finish_compaction(compaction.compaction_id, "completed")
 
