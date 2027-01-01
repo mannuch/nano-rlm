@@ -99,6 +99,7 @@ class _Engine:
         mcp_servers: dict[str, Any],
         runtime_config=None,
         invocation_id: str,
+        on_reply=None,
     ) -> None:
         self.cwd = cwd
         self.session = session
@@ -1378,6 +1379,76 @@ async def test_acp_steering_capability_validation_and_idle(tmp_path):
             await agent.ext_method("unknown", params)
     finally:
         await agent.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("replies", "max_total_turns", "outcome", "sent"),
+    [
+        (["first", "second"], None, "injected", ["first", "second"]),
+        (["Done.", "Done."], None, "injected", ["Done.", "Done."]),
+        (["Let me check:", "second"], None, "injected", ["second"]),
+        # The budget ends the turn before, then after, the steer is added.
+        (["first"], 1, "promptRequired", ["first"]),
+        (["first", None], 2, "injected", ["first"]),
+    ],
+)
+async def test_acp_sends_a_reply_that_a_steer_follows(
+    monkeypatch, tmp_path, replies, max_total_turns, outcome, sent
+):
+    monkeypatch.setenv("RLM_HOME", str(tmp_path / "rlm"))
+    acp_client = _Client()
+    steers: list[asyncio.Task] = []
+    sent_before_receipt: list[str] = []
+
+    def texts() -> list[str]:
+        return [update.content.text for _, update in acp_client.updates]
+
+    async def steer() -> dict[str, Any]:
+        receipt = await agent.ext_method(
+            "session/steering",
+            {
+                "sessionId": created.session_id,
+                "prompt": [{"type": "text", "text": "and this"}],
+            },
+        )
+        sent_before_receipt.extend(texts())
+        return receipt
+
+    class SteeringClient(DummyClient):
+        async def create(self, **kwargs: Any):
+            if not steers:
+                steers.append(asyncio.create_task(steer()))
+                await asyncio.sleep(0)
+            return await super().create(**kwargs)
+
+    client = SteeringClient(
+        [
+            DummyMessage(content=reply)
+            if reply
+            else DummyMessage(tool_calls=[DummyToolCall("add", {"a": 1, "b": 2})])
+            for reply in replies
+        ]
+    )
+    monkeypatch.setattr(
+        "rlm.acp.RLMEngine", lambda **kwargs: RLMEngine(client=client, **kwargs)
+    )
+    agent = RLMACPAgent()
+    agent.on_connect(acp_client)  # type: ignore[arg-type]
+    await _initialize(agent)
+    metadata = _runtime_metadata(builtin_tools=["add"])
+    metadata[RUNTIME_METADATA_KEY]["policy"]["max_total_turns"] = max_total_turns
+    created = await agent.new_session(str(tmp_path), mcp_servers=[], **metadata)
+    try:
+        await agent.prompt(created.session_id, [text_block("work")])
+        assert (await steers[0])["outcome"] == outcome
+    finally:
+        await agent.close_session(created.session_id)
+
+    assert texts() == sent
+    ids = [update.message_id for _, update in acp_client.updates]
+    assert all(ids) and len(set(ids)) == len(ids)
+    if len(sent) == 2:
+        assert sent_before_receipt[0] == sent[0]
 
 
 async def test_steering_wakes_native_wait_after_tool_result(session):

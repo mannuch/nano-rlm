@@ -12,6 +12,7 @@ import logging
 import os
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -250,13 +251,17 @@ class RLMEngine:
         semantic_edges: SemanticEdgeTracker | None = None,
         parent_session_id: str | None = None,
         spawned_by_request_id: str | None = None,
+        on_reply: Callable[[str], Awaitable[None]] | None = None,
     ):
+        """``on_reply`` receives each finished reply that a steer follows within the
+        same turn: the turn's result carries only the last one."""
         if runtime_config is None:
             raise ValueError(
                 "RLMEngine requires an explicit runtime_config: standalone "
                 "environment configuration was removed (rlm is consumed via "
                 "the ACP runtime contract; children inherit in-memory)."
             )
+        self._on_reply = on_reply
         self.runtime_config = runtime_config
         config = self.runtime_config
         self.model = config.model
@@ -965,6 +970,10 @@ class RLMEngine:
         salvage_from = len(self.session.messages)
         self._last_handoff_summary = None
         self._prompt_reply_text = ""
+        # A finished reply waiting to be sent before the steer that follows it, and the
+        # last one sent, until the model writes another.
+        held_reply: str | None = None
+        sent_reply: str | None = None
 
         for turn in itertools.count(self._turn):
             messages = self.session.messages
@@ -986,6 +995,10 @@ class RLMEngine:
                     )
                 )
                 break
+            if held_reply is not None and self._on_reply is not None:
+                await self._on_reply(held_reply)
+                sent_reply = held_reply
+            held_reply = None
             self._apply_steering()
             self._deliver_kernel_notices()
             self._deliver_supervisor_input()
@@ -1016,6 +1029,7 @@ class RLMEngine:
             msg_dict.setdefault("content", "")
             if msg.content:
                 self._prompt_reply_text = msg.content
+                sent_reply = None
 
             if self._rolls_back() and self._ran_into_window(
                 response.choices[0].finish_reason, usage
@@ -1123,8 +1137,6 @@ class RLMEngine:
 
             # No tool calls → done
             if not msg.tool_calls:
-                if self._steering_pending:
-                    continue
                 empty = not (msg.content or "").strip()
                 normal_stop = response.choices[0].finish_reason in (
                     None,
@@ -1136,6 +1148,10 @@ class RLMEngine:
                     and not empty
                     and not _looks_like_plan(msg.content or "")
                 )
+                if self._steering_pending:
+                    if answered:
+                        held_reply = msg.content
+                    continue
                 if self._deliver_supervisor_input(
                     include_queue=True, notify=False, new_request=answered
                 ):
@@ -1379,6 +1395,7 @@ class RLMEngine:
             session_dir=self.session.dir,
             usage=self._total_usage,
             turns=self._turn,
+            answer_sent=final_text == sent_reply,
         )
         return result
 

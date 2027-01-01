@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from typing import Annotated, Any
@@ -16,12 +17,12 @@ from acp import (
     RequestError,
     run_agent,
     text_block,
-    update_agent_message,
 )
 from acp.interfaces import Client
 from acp.schema import (
     AcpMcpServer,
     AgentCapabilities,
+    AgentMessageChunk,
     AudioContentBlock,
     ClientCapabilities,
     CloseSessionResponse,
@@ -380,6 +381,10 @@ class RLMACPAgent(Agent):
         runtime_config, external_session_id = _runtime_config(kwargs)
         session = Session()
         session_id = session.dir.name
+
+        async def on_reply(text: str) -> None:
+            await self._send_message(session_id, text)
+
         try:
             engine = RLMEngine(
                 cwd=cwd,
@@ -387,6 +392,7 @@ class RLMACPAgent(Agent):
                 mcp_servers=resolved_mcp_servers,
                 runtime_config=runtime_config,
                 invocation_id=external_session_id,
+                on_reply=on_reply,
             )
         except BaseException:
             session.close()
@@ -394,6 +400,18 @@ class RLMACPAgent(Agent):
         state = _SessionState(engine=engine, session_id=external_session_id)
         self._sessions[session_id] = state
         return NewSessionResponse(session_id=session_id)
+
+    async def _send_message(self, session_id: str, text: str) -> None:
+        """Send one whole agent message. Its own ``messageId`` keeps clients from joining
+        it to another message of the same turn."""
+        await self._client.session_update(
+            session_id=session_id,
+            update=AgentMessageChunk(
+                session_update="agent_message_chunk",
+                content=text_block(text),
+                message_id=str(uuid.uuid4()),
+            ),
+        )
 
     async def prompt(
         self,
@@ -456,26 +474,24 @@ class RLMACPAgent(Agent):
                     stop_reason="cancelled", field_meta=_session_metadata(state)
                 )
 
-            delivery = asyncio.create_task(
-                self._client.session_update(
-                    session_id=session_id,
-                    update=update_agent_message(text_block(result.answer)),
+            if not result.answer_sent:
+                delivery = asyncio.create_task(
+                    self._send_message(session_id, result.answer)
                 )
-            )
-            state.delivery_task = delivery
-            try:
-                await asyncio.shield(delivery)
-            except asyncio.CancelledError:
-                if _request_is_cancelling(delivery):
-                    await _cancel_and_wait(delivery)
-                    raise
-                if not state.closing:
-                    raise
-                return PromptResponse(
-                    stop_reason="cancelled", field_meta=_session_metadata(state)
-                )
-            finally:
-                state.delivery_task = None
+                state.delivery_task = delivery
+                try:
+                    await asyncio.shield(delivery)
+                except asyncio.CancelledError:
+                    if _request_is_cancelling(delivery):
+                        await _cancel_and_wait(delivery)
+                        raise
+                    if not state.closing:
+                        raise
+                    return PromptResponse(
+                        stop_reason="cancelled", field_meta=_session_metadata(state)
+                    )
+                finally:
+                    state.delivery_task = None
 
             return PromptResponse(
                 stop_reason=stop_reason,
