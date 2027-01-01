@@ -1,6 +1,6 @@
 # All 100 OpenThoughts TBLite tasks, 3 rollouts each, in edit mode at a 25k-token limit.
 #
-#   uv run vf-eval @ configs/tblite_edits.toml
+#   uv run vf-run @ configs/tblite_edits.toml
 model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 3
 

@@ -1,10 +1,12 @@
 # Pilot, edit-mode arm: the same 30 TBLite tasks x 3 as pilot_16k.toml, with the agent
 # managing its own context at a 16k limit. Read it paired with pilot_16k.toml.
 #
-#   uv run vf-eval @ configs/pilot_16k_edits.toml
+#   uv run vf-run @ configs/pilot_16k_edits.toml
 model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 3
-num_tasks = 30
+
+[select]
+limit = 30
 shuffle = true
 
 [env.taskset]

@@ -1,4 +1,4 @@
-"""Compare vf-eval runs of the same taskset, paired by task.
+"""Compare vf-run runs of the same taskset, paired by task.
 
     python compare.py a=outputs/<run>/traces.jsonl b=outputs/<run>/traces.jsonl
     python compare.py --metric=required_tests_passed a=... b=...
