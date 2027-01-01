@@ -167,6 +167,46 @@ documentation online. Don't compare them with runs on the versions pinned now:
   read, the hidden tests need something the prompt doesn't state, such as an exact error
   message, a renamed function or a module name. Screen for this before training.
 
+### Screening tasks
+
+Many ScaleSWE tasks can't be solved from their issue: the hidden tests need an exact message
+or name that only the fix's author would know, or a data file that isn't there when the tests
+run (the grader deletes new files under `tests/`). `screen_scaleswe.py` has a model read each
+task's issue, tests and reference fix, and flags these:
+
+```bash
+uv run python screen_scaleswe.py verdicts.jsonl --min-lines 100 --limit 200
+```
+
+It costs about $0.0017 per task. Checked against the 50 tasks above, four rollouts each:
+
+| | Tuning half | Held-out half |
+|---|---|---|
+| Never-solved tasks flagged | 13 of 13 | 13 of 14 |
+| Solved tasks wrongly flagged | 0 of 11 | 1 of 12 |
+
+Of the 40 main tasks it keeps 15: 6 with both solved and failed rollouts, 9 always solved, and
+7 that reach the 32k limit with compaction. So it removes tasks nobody can pass, but not ones
+that are too easy.
+
+On fresh tasks, it called 115 of 200 fair. `configs/scaleswe32k_screened_edits.toml` runs 40 of
+those in edit mode, 4 rollouts each ($0.011 per rollout, no errors), on the same older versions
+as the results above:
+
+| Of 40 tasks | Unscreened (2 rollouts in each arm) | Screened (4 in edit mode) |
+|---|---|---|
+| Never solved | 24 | 10 |
+| Some rollouts solved | 7 | 9 |
+| Always solved | 9 | 21 |
+
+- **Screening isn't enough to pick training tasks.** Only 9 of 40 can teach GRPO anything at
+  4 rollouts. An estimated third would at a group size of 8 (17% to 50%).
+- **Nothing cheap predicts the useful ones.** Over the 55 fair tasks with results, fix size,
+  files changed, issue length and test count barely separate them (AUC 0.49 to 0.62). It takes
+  rollouts of the model being trained.
+- **It misses some unfair tasks.** Of 6 never-solved ones read, 3 still have tests that
+  contradict the issue or the repository's own conventions.
+
 ## Context edits A/B
 
 Compares nano-rlm's two ways of handling a full context on the same commit: `compaction`
