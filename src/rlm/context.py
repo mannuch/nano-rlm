@@ -5,8 +5,8 @@ dictionaries: ``i`` (its ledger index), ``role``, ``text``, ``tokens`` (the whol
 message's estimated size, reasoning and call included), and when they apply ``call``
 (the code of the tool call an assistant message made), ``reasoning`` (an assistant
 message's reasoning), ``images`` (how many images a tool result shows), ``note`` (a note
-you wrote), ``runtime`` (a runtime notice) and ``locked`` (the current request: it can
-move but not change or go).
+you wrote), ``runtime`` (a runtime notice) and ``locked`` (the current request and any
+message sent to you since: it can move but not change or go).
 
 Change the list with any Python, then ``await save(records)``:
 

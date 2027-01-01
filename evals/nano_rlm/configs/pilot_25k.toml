@@ -1,10 +1,12 @@
 # Pilot, compaction arm only: 30 TBLite tasks, 3 rollouts each, compacting at 25k tokens.
 # It measures rollout noise and how often the context reaches the threshold.
 #
-#   uv run vf-eval @ configs/pilot_25k.toml
+#   uv run vf-run @ configs/pilot_25k.toml
 model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 3
-num_tasks = 30
+
+[select]
+limit = 30
 shuffle = true
 
 [env.taskset]

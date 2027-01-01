@@ -2,7 +2,7 @@
 # A seeded random draw from the tasks whose reference patch changes at least 100 lines, without the
 # gate's. The model, effort and `training_mode` are the ones RL would start from.
 #
-#   uv run vf-eval @ configs/scaleswe32k_edits.toml
+#   uv run vf-run @ configs/scaleswe32k_edits.toml
 model = "thinkingmachines/inkling-2-mini-flex"
 num_rollouts = 2
 

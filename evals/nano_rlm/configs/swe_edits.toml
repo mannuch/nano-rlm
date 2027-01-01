@@ -1,10 +1,12 @@
 # SWE-bench Pro V2 HARD-51: the 5 tasks of swe.toml, 2 rollouts each, in edit mode at an
 # 80k-token limit.
 #
-#   uv run vf-eval @ configs/swe_edits.toml
+#   uv run vf-run @ configs/swe_edits.toml
 model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 2
-num_tasks = 5
+
+[select]
+limit = 5
 shuffle = true   # verifiers' fixed seed: the same 5 tasks in every run, none of them in swe_smoke
 
 [env.taskset]

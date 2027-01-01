@@ -2,7 +2,7 @@
 # A seeded random draw from the tasks that `screen_scaleswe.py` calls fair, out of 200 whose reference
 # patch changes at least 100 lines. None is in the other `scaleswe32k*.toml` configs.
 #
-#   uv run vf-eval @ configs/scaleswe32k_screened_edits.toml
+#   uv run vf-run @ configs/scaleswe32k_screened_edits.toml
 model = "thinkingmachines/inkling-2-mini-flex"
 num_rollouts = 4
 

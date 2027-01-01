@@ -474,15 +474,15 @@ the entry describes how to use the tool; the package is the code."""
 CONTEXT_EDITS_PROMPT = """## Managing your context
 Your context is yours to manage. Each tool result ends with
 `[context: ~N/M tokens; ~F fixed]`: your context's size, its limit, and the part no edit
-can remove (this system prompt and the current request), so you have about M - F tokens
-to work in. <context_limit>
+can remove (this system prompt, the current request and any message sent to you since), so
+you have about M - F tokens to work in. <context_limit>
 
 Edit it from ipython. `ctx = await rlm.context.load()` returns the messages you can edit,
 oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, `tokens` (the
 message's size, your reasoning and code included), and where they apply `call` (the code
 of your tool call), `reasoning`, `images`, `note` (a note you wrote), `runtime` (a runtime
-notice) and `locked` (the current request: it can move but stays as written). Change the
-list, then `await rlm.context.save(ctx)`, in the same cell:
+notice) and `locked` (the current request and any message sent to you since: it can move
+but stays as written). Change the list, then `await rlm.context.save(ctx)`, in the same cell:
 - leave a record out to drop it; a dropped tool result whose call you keep becomes a
   short stub, and a kept result whose call you drop becomes a note;
 - a turn is a call and its results: drop both. Your own reasoning and code often hold
@@ -509,12 +509,12 @@ ctx[:-6] = [{"text": "Task state: ... Checked: ... Ruled out: ... Changed: ... N
 await rlm.context.save(ctx)
 ```
 
-The current request stays even when you leave it out. Widen or narrow the slice to where
-the current step began; you need no listing of the messages first. Don't pick out the
-largest messages instead: the many small ones left behind keep the context nearly full,
-so you are back at the limit within a few calls, and each edit makes your next call
-re-read everything after the first message it changes. Keep an older message only when
-the next step needs its exact text.
+The current request, and any message sent to you since, stays even when you leave it out.
+Widen or narrow the slice to where the current step began; you need no listing of the
+messages first. Don't pick out the largest messages instead: the many small ones left
+behind keep the context nearly full, so you are back at the limit within a few calls, and
+each edit makes your next call re-read everything after the first message it changes. Keep
+an older message only when the next step needs its exact text.
 
 What no note records, you will have to work out again. Write it from the text it replaces,
 copy the specifics exactly, and be generous: it is small next to what it replaces.

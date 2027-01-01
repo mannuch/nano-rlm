@@ -102,7 +102,7 @@ class NanoRlmHarness(vf.ACPHarness[NanoRlmHarnessConfig]):
             "system_prompt_path": None,
             "append_to_system_prompt": "\n\n".join(appends) or None,
             "skills": [],
-            "kernel_env": runtime.env,
+            "kernel_env": dict(runtime.env),
             "search_api_key": None,
             "harness": self.config.harness,
         }

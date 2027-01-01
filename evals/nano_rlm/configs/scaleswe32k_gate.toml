@@ -2,7 +2,7 @@
 # The tasks are a seeded random draw from the whole set. The model, effort and `training_mode` are the
 # ones RL would start from.
 #
-#   uv run vf-eval @ configs/scaleswe32k_gate.toml
+#   uv run vf-run @ configs/scaleswe32k_gate.toml
 model = "thinkingmachines/inkling-2-mini-flex"
 num_rollouts = 2
 

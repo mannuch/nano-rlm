@@ -1,6 +1,6 @@
 # SWE-bench Pro V2 HARD-51 at a 32k-token limit, with compaction: 51 tasks, 2 rollouts each.
 #
-#   uv run vf-eval @ configs/hard32k.toml
+#   uv run vf-run @ configs/hard32k.toml
 model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 2
 
