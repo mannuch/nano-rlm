@@ -12,6 +12,7 @@ import logging
 import os
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -250,13 +251,17 @@ class RLMEngine:
         semantic_edges: SemanticEdgeTracker | None = None,
         parent_session_id: str | None = None,
         spawned_by_request_id: str | None = None,
+        on_reply: Callable[[str], Awaitable[None]] | None = None,
     ):
+        """``on_reply`` receives each finished reply that a steer follows within the
+        same turn: the turn's result carries only the last one."""
         if runtime_config is None:
             raise ValueError(
                 "RLMEngine requires an explicit runtime_config: standalone "
                 "environment configuration was removed (rlm is consumed via "
                 "the ACP runtime contract; children inherit in-memory)."
             )
+        self._on_reply = on_reply
         self.runtime_config = runtime_config
         config = self.runtime_config
         self.model = config.model
@@ -378,9 +383,13 @@ class RLMEngine:
         self._branch_start_turn: int = 0
         # The first line of every prompt, for the episode written at close.
         self._prompt_lines: list[str] = []
-        # Ledger index of the current prompt (the latest user or parent instruction),
-        # which a context edit may move but not change or drop.
-        self._current_prompt: int | None = None
+        # Ledger indices of the current request: the latest prompt and every user or
+        # parent message that arrived since. A context edit may move them but not
+        # change or drop them.
+        self._current_request: set[int] = set()
+        # Ledger indices of steers whose turn failed: they stay in the context
+        # unanswered, so they join the next prompt's request.
+        self._unanswered_steers: set[int] = set()
         self._started_at = time.time()
 
         self._active_tools: list[BuiltinTool] = []
@@ -445,6 +454,7 @@ class RLMEngine:
                 in_context=True,
             )
             self._steering_applied.append((index, message))
+            self._current_request.add(index)
             self._last_good = len(self.session.messages)
             self._steering_pending.pop(0)
             receipt.set_result({"outcome": "injected"})
@@ -541,7 +551,7 @@ class RLMEngine:
         last_good_before = self._last_good
         branch_start_before = self._branch_start_turn
         skills_before = (self._known_skills, list(self._new_skill_lines))
-        current_prompt_before = self._current_prompt
+        current_request_before = set(self._current_request)
         compacted_before = self._compacted
         final_turn_before = self._final_turn
         if self._context_edits is not None:
@@ -578,9 +588,13 @@ class RLMEngine:
                 in_context=True,
             )
             if message_type != "supervisor_notification":
-                self._current_prompt = self.session.message_count - 1
+                self._current_request = {
+                    self.session.message_count - 1,
+                    *self._unanswered_steers,
+                }
             self._last_good = len(self.session.messages)
             result = await self._run_loop()
+            self._unanswered_steers.clear()
         except BaseException as exc:
             self._pending_kernel_notices.extend(self._prompt_kernel_notices)
             attempted_turns = self._turn - turn_before
@@ -617,7 +631,10 @@ class RLMEngine:
                     self._context_edits.discard()
                 self._branch_start_turn = branch_start_before
                 self._known_skills, self._new_skill_lines = skills_before
-                self._current_prompt = current_prompt_before
+                self._unanswered_steers.update(
+                    index for index, _ in self._steering_applied
+                )
+                self._current_request = current_request_before | self._unanswered_steers
                 self._semantic_edges.restore(self._invocation_id, semantic_edges_before)
                 self._turn = turn_before
                 self._metrics.stop_reason = (
@@ -889,20 +906,29 @@ class RLMEngine:
         )
 
     def _deliver_supervisor_input(
-        self, *, include_queue: bool = False, notify: bool = True
+        self,
+        *,
+        include_queue: bool = False,
+        notify: bool = True,
+        new_request: bool = False,
     ) -> bool:
+        """Log pending instructions and, with ``notify``, an inbox notice. Returns
+        whether there were instructions. With ``new_request`` they replace the current
+        request instead of joining it."""
         if self._supervisor is None:
             return False
         instructions = self._supervisor.take_instructions(
             self._invocation_id, include_queue=include_queue
         )
+        if instructions and new_request:
+            self._current_request = set()
         for event in instructions:
             message, provenance = agent_input(
                 event["content"],
                 agent=event.get("sender_id"),
                 kind="steer" if event.get("type") == "steer" else "instruction",
             )
-            self.session.log(
+            index = self.session.log(
                 {
                     "type": "parent_message",
                     "event_id": event["id"],
@@ -911,6 +937,7 @@ class RLMEngine:
                 },
                 in_context=True,
             )
+            self._current_request.add(index)
         if notify:
             notice = self._supervisor.inbox_notice(self._invocation_id)
             if notice:
@@ -943,6 +970,10 @@ class RLMEngine:
         salvage_from = len(self.session.messages)
         self._last_handoff_summary = None
         self._prompt_reply_text = ""
+        # A finished reply waiting to be sent before the steer that follows it, and the
+        # last one sent, until the model writes another.
+        held_reply: str | None = None
+        sent_reply: str | None = None
 
         for turn in itertools.count(self._turn):
             messages = self.session.messages
@@ -964,6 +995,10 @@ class RLMEngine:
                     )
                 )
                 break
+            if held_reply is not None and self._on_reply is not None:
+                await self._on_reply(held_reply)
+                sent_reply = held_reply
+            held_reply = None
             self._apply_steering()
             self._deliver_kernel_notices()
             self._deliver_supervisor_input()
@@ -994,6 +1029,7 @@ class RLMEngine:
             msg_dict.setdefault("content", "")
             if msg.content:
                 self._prompt_reply_text = msg.content
+                sent_reply = None
 
             if self._rolls_back() and self._ran_into_window(
                 response.choices[0].finish_reason, usage
@@ -1101,16 +1137,25 @@ class RLMEngine:
 
             # No tool calls → done
             if not msg.tool_calls:
-                if self._steering_pending:
-                    continue
-                if self._deliver_supervisor_input(include_queue=True, notify=False):
-                    continue
                 empty = not (msg.content or "").strip()
                 normal_stop = response.choices[0].finish_reason in (
                     None,
                     "stop",
                     "tool_calls",
                 )
+                answered = (
+                    normal_stop
+                    and not empty
+                    and not _looks_like_plan(msg.content or "")
+                )
+                if self._steering_pending:
+                    if answered:
+                        held_reply = msg.content
+                    continue
+                if self._deliver_supervisor_input(
+                    include_queue=True, notify=False, new_request=answered
+                ):
+                    continue
                 if self.training_mode and empty and normal_stop:
                     self._metrics.stop_reason = "format_violation"
                     break
@@ -1350,6 +1395,7 @@ class RLMEngine:
             session_dir=self.session.dir,
             usage=self._total_usage,
             turns=self._turn,
+            answer_sent=final_text == sent_reply,
         )
         return result
 
@@ -1599,9 +1645,7 @@ class RLMEngine:
 
     def _locked_indices(self) -> set[int]:
         """Messages an edit may move but not change or drop: the current request."""
-        if self._current_prompt is None:
-            return set()
-        return {self._current_prompt} & set(self.session.context_indices)
+        return self._current_request & set(self.session.context_indices)
 
     def _apply_context_edit(self, plan: EditPlan, *, edit_only: bool) -> int | None:
         """Make a validated edit the context, before the editing cell's result is
@@ -2156,7 +2200,7 @@ class RLMEngine:
         )
         self._last_good = len(self.session.messages)
         # The summary now carries the current request, so no edit may drop it.
-        self._current_prompt = self.session.context_indices[-1]
+        self._current_request = {self.session.context_indices[-1]}
         self._compacted = True
         self._semantic_edges.finish_compaction(compaction.compaction_id, "completed")
 

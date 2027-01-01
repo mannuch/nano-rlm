@@ -506,7 +506,7 @@ def plan_edit(
                 changed = True
         if changed and index in locked:
             raise ContextEditError(
-                f"{where}: message {index} is the current request, which cannot change"
+                f"{where}: message {index} is part of the current request, which cannot change"
             )
         if changed and message.get("role") == "assistant":
             message = {

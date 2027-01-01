@@ -29,16 +29,14 @@ over ACP.
 The tasksets are prime-envs' own (`openthoughts-tblite`, `swebench-pro`, `scaleswe`).
 
 This is its own uv project, not a dependency group of nano-rlm. The verifiers commit it
-needs pins `mcp==2.0.0`, which conflicts with nano-rlm's `mcp<2`. On the host, nano-rlm
+needs pins `mcp==2.2.0`, which conflicts with nano-rlm's `mcp<2`. On the host, nano-rlm
 isn't installed at all; it's installed only inside each sandbox.
 
 ### In a trainer
 
 The package itself depends only on verifiers. The tasksets, and the verifiers commit the
 evals here use, are in the `dev` dependency group, so prime-rl can install the harness from
-git and bring its own of both. Verifiers has since moved evals into prime-rl and dropped
-`vf-eval`, so this project's verifiers pin is behind the trainer's; the harness works on
-both.
+git and bring its own of both.
 
 To train, set `training_mode = true` in the harness `policy` table: a compaction gets one
 attempt, and an unusable summary or an empty reply stops the rollout with `format_violation`.
@@ -69,9 +67,9 @@ installs are cached per commit.
 ## Run
 
 ```bash
-uv run vf-eval @ configs/smoke.toml --dry-run   # resolves the taskset, harness and tables
-uv run vf-eval @ configs/smoke.toml             # 3 TBLite tasks
-uv run vf-eval @ configs/tblite.toml            # all 100 TBLite tasks, 3 rollouts each
+uv run vf-run @ configs/smoke.toml --dry-run   # resolves the taskset, harness and tables
+uv run vf-run @ configs/smoke.toml             # 3 TBLite tasks
+uv run vf-run @ configs/tblite.toml            # all 100 TBLite tasks, 3 rollouts each
 ```
 
 The configs use the `prime` runtime: TBLite's images are Prime platform images that local
@@ -83,8 +81,11 @@ Docker can't pull.
 - **Harness scope:** only local harness stores are used. There's no `global_dir`, so
   nothing carries across tasks.
 
-Output goes to `outputs/<taskset>--<model>--<harness>/<uuid>/`, and `traces.jsonl` holds
-one trace per task. `--resume <output-dir>` re-runs missing or errored rollouts.
+Output goes to `outputs/<taskset>--<model>--<harness>--<id>/` (`--run.name` renames
+it), and `traces.jsonl` holds one episode per rollout. Runs stay local; nothing is
+uploaded to the Prime platform. `vf-run` can't resume a run. To re-run tasks that failed,
+name them in a new run, `--select.include.names '["<task>", ...]'`, and `cat` its
+`traces.jsonl` onto the first one: `compare.py` leaves out the rollouts with errors.
 
 Smoke check: rollouts finish and have a reward, and longer tasks show
 `num_compactions` > 0.
@@ -98,12 +99,12 @@ limit. Those and the `hard32k*.toml` configs are described under "Context edits 
 - `configs/swe_smoke.toml`: 3 tasks
 - `configs/swe.toml`: 5 tasks with 2 rollouts each (10 rollouts per run) to keep cost
   down. `shuffle = true` picks the 5 with verifiers' fixed seed, so every run gets the same
-  5, none of them among the smoke run's 3 (the subset's first 3). Remove `num_tasks` to
-  run all 51.
+  5, none of them among the smoke run's 3 (the subset's first 3). Remove `limit` to run
+  all 51.
 
 ```bash
-uv run vf-eval @ configs/swe_smoke.toml
-uv run vf-eval @ configs/swe.toml
+uv run vf-run @ configs/swe_smoke.toml
+uv run vf-run @ configs/swe.toml
 ```
 
 - **Grading:** the V2 protocol runs the agent offline. The agent's changes to the
@@ -141,7 +142,9 @@ Both draws are random with a fixed seed. Look at how often tasks reach the limit
 often one rollout solves a task and the other doesn't: GRPO skips groups whose rollouts all
 get the same reward.
 
-Results at nano-rlm `1989514` (no errors in any run):
+Results at nano-rlm `1989514` (no errors in any run). They used verifiers `1863cfb` and
+prime-envs `7cba756`, where ScaleSWE's system prompt also told the agent it could look up
+documentation online. Don't compare them with runs on the versions pinned now:
 
 | | Gate: 10 tasks x 2 | | Main: 40 tasks x 2 | |
 |---|---|---|---|---|
@@ -215,8 +218,9 @@ uv run python compare.py --metric=cost compaction=... edits=...
 
 - **Fallback arms.** `hard32k_edits.toml` rolls back at the limit (`compaction = false`)
   and `hard32k_edits_compact.toml` compacts there (`compaction = true`). Run the first 10
-  tasks of the new arm as a gate, `vf-eval @ configs/hard32k_edits_compact.toml -n 10 -s True`,
-  and continue under the same rules as the 32k gate. In that arm `num_compactions` counts
+  tasks of the new arm as a gate, `vf-run @ configs/hard32k_edits_compact.toml -n 10 -s True`,
+  and continue under the same rules as the 32k gate: `-s True --select.skip 10` runs the
+  other 41. In that arm `num_compactions` counts
   the times the agent did not free room in time, so read it beside `num_context_edits`: a
   softer landing may make agents edit less. With 51 tasks, expect to see only reward
   differences of about 8 points or more.

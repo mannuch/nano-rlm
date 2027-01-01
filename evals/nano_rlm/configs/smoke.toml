@@ -1,9 +1,11 @@
 # Three OpenThoughts TBLite tasks, to check the harness end to end.
 #
-#   uv run vf-eval @ configs/smoke.toml
+#   uv run vf-run @ configs/smoke.toml
 model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 1
-num_tasks = 3
+
+[select]
+limit = 3
 
 [env.taskset]
 id = "openthoughts-tblite"
