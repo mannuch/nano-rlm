@@ -2,13 +2,16 @@
 
 This runs nano-rlm as a
 [verifiers v1](https://docs.primeintellect.ai/verifiers/v1/overview) harness, installed
-from a git commit, on two tasksets from prime-envs:
+from a git commit, on three tasksets from prime-envs:
 
 - [OpenThoughts TBLite](https://github.com/PrimeIntellect-ai/prime-envs/tree/main/environments/terminal/openthoughts_tblite):
   100 terminal tasks, each in its own prebuilt container and scored by the task's hidden
   pass/fail verifier.
 - [SWE-bench Pro V2](https://github.com/PrimeIntellect-ai/prime-envs/tree/main/environments/swe/swebench_pro):
   harder, long-context repository work. See "SWE-bench Pro" below.
+- [ScaleSWE](https://github.com/PrimeIntellect-ai/prime-envs/tree/main/environments/swe/scaleswe):
+  17,202 issue-resolving tasks in Python repositories, used for training. See "ScaleSWE"
+  below.
 
 It is how nano-rlm changes get A/B-tested on real tasks: each arm is a config that pins a
 nano-rlm commit and sets its policy, and `compare.py` pairs the arms by task.
@@ -23,7 +26,7 @@ over ACP.
 - It records nano-rlm's session metrics on the trace, such as `num_compactions` and
   `num_harness_writes`.
 
-The tasksets are prime-envs' own (`openthoughts-tblite`, `swebench-pro`).
+The tasksets are prime-envs' own (`openthoughts-tblite`, `swebench-pro`, `scaleswe`).
 
 This is its own uv project, not a dependency group of nano-rlm. The verifiers commit it
 needs pins `mcp==2.2.0`, which conflicts with nano-rlm's `mcp<2`. On the host, nano-rlm
@@ -96,8 +99,8 @@ limit. Those and the `hard32k*.toml` configs are described under "Context edits 
 - `configs/swe_smoke.toml`: 3 tasks
 - `configs/swe.toml`: 5 tasks with 2 rollouts each (10 rollouts per run) to keep cost
   down. `shuffle = true` picks the 5 with verifiers' fixed seed, so every run gets the same
-  5, none of them among the smoke run's 3 (the subset's first 3). Remove `num_tasks` to
-  run all 51.
+  5, none of them among the smoke run's 3 (the subset's first 3). Remove `limit` to run
+  all 51.
 
 ```bash
 uv run vf-run @ configs/swe_smoke.toml
@@ -122,6 +125,47 @@ fraction of the task's required tests that pass. Compare it too, with
 
 The traces record the captured diff in `info.model_patch`. Check in the smoke run that it
 holds only the agent's changes to the repository: nano-rlm's own files live under `/tmp`.
+
+## ScaleSWE
+
+The `scaleswe32k*.toml` configs measure the model and settings an RL run would start from:
+Inkling 2 Mini at low reasoning effort, `training_mode = true`, and a 32k limit. The
+`*_edits.toml` ones add edit mode, compacting at the limit.
+
+- `configs/scaleswe32k_gate.toml` and `scaleswe32k_gate_edits.toml`: 10 tasks drawn from the
+  whole set, 2 rollouts each. Only a third of these rollouts reached the limit.
+- `configs/scaleswe32k.toml` and `scaleswe32k_edits.toml`: 40 tasks, 2 rollouts each, drawn
+  from the 6,184 tasks whose reference patch changes at least 100 lines, so that more of them
+  reach it.
+
+Both draws are random with a fixed seed. Look at how often tasks reach the limit, and how
+often one rollout solves a task and the other doesn't: GRPO skips groups whose rollouts all
+get the same reward.
+
+Results at nano-rlm `1989514` (no errors in any run). They used verifiers `1863cfb` and
+prime-envs `7cba756`, where ScaleSWE's system prompt also told the agent it could look up
+documentation online. Don't compare them with runs on the versions pinned now:
+
+| | Gate: 10 tasks x 2 | | Main: 40 tasks x 2 | |
+|---|---|---|---|---|
+| | compaction | edits | compaction | edits |
+| Solved | 13 of 20 | 11 of 20 | 21 of 80 | 28 of 80 |
+| Cost per rollout | $0.007 | $0.009 | $0.018 | $0.018 |
+| Rollouts that reached 32k | 7 | 6 | 52 | 29 |
+| Compactions | 15 | 8 | 182 | 86 |
+| Edits (rejected) | - | 15 (0) | - | 171 (1) |
+| Tasks with one solved, one failed | 1 of 10 | 1 of 10 | 3 of 40 | 2 of 40 |
+
+- **Reward:** on the main tasks edits solve more, by 0.09 (95% interval +0.01 to +0.18), at
+  the same cost. Treat it as a lead, not a result: it rests on 7 tasks that differ, the gate
+  pointed the other way, and on the 28 tasks where compaction reached the limit the interval
+  includes zero (+0.05, -0.02 to +0.16).
+- **Few tasks can teach anything.** Over all four rollouts, 24 of the 40 tasks were never
+  solved and 9 always were. At a group size of 8, about a quarter of groups would mix solved
+  and failed rollouts (11% to 40%).
+- **Many never-solved tasks can't be solved from the prompt.** In all 8 of the 24 that were
+  read, the hidden tests need something the prompt doesn't state, such as an exact error
+  message, a renamed function or a module name. Screen for this before training.
 
 ## Context edits A/B
 

@@ -1,0 +1,40 @@
+# ScaleSWE at a 32k-token limit, in edit mode, compacting at the limit: 10-task gate, 2 rollouts each.
+# The tasks are a seeded random draw from the whole set. The model, effort and `training_mode` are the
+# ones RL would start from.
+#
+#   uv run vf-run @ configs/scaleswe32k_gate_edits.toml
+model = "thinkingmachines/inkling-2-mini-flex"
+num_rollouts = 2
+
+[sampling]
+temperature = 1.0
+reasoning_effort = "low"
+
+[env.taskset]
+id = "scaleswe"
+filter_fn = """lambda row: row['instance_id'] in (
+    'beetbox_beets_pr4515',
+    'karask_python-bitcoin-utils_pr77',
+    'microsoft_knack_pr115',
+    'pallets-eco_flask-admin_pr1296',
+    'pre-commit_pre-commit-hooks_pr147',
+    'pysal_mapclassify_pr274',
+    'python-scim_scim2-models_pr55',
+    'spulec_freezegun_pr233',
+    'tefra_xsdata_pr149',
+    'wjohnson_pyapacheatlas_pr53',
+)"""
+
+[env.agent.harness]
+id = "nano-rlm"
+version = "198951432ff38e733e3b2cf22d93b232eae2d82b"
+
+[env.agent.harness.policy]
+training_mode = true
+compaction = true
+context_edits = true
+summarize_at_tokens = 32000
+delegation_prompt = true
+
+[env.agent.runtime]
+type = "prime"
