@@ -382,6 +382,9 @@ class RLMEngine:
         # parent message that arrived since. A context edit may move them but not
         # change or drop them.
         self._current_request: set[int] = set()
+        # Ledger indices of steers whose turn failed: they stay in the context
+        # unanswered, so they join the next prompt's request.
+        self._unanswered_steers: set[int] = set()
         self._started_at = time.time()
 
         self._active_tools: list[BuiltinTool] = []
@@ -580,9 +583,13 @@ class RLMEngine:
                 in_context=True,
             )
             if message_type != "supervisor_notification":
-                self._current_request = {self.session.message_count - 1}
+                self._current_request = {
+                    self.session.message_count - 1,
+                    *self._unanswered_steers,
+                }
             self._last_good = len(self.session.messages)
             result = await self._run_loop()
+            self._unanswered_steers.clear()
         except BaseException as exc:
             self._pending_kernel_notices.extend(self._prompt_kernel_notices)
             attempted_turns = self._turn - turn_before
@@ -619,7 +626,10 @@ class RLMEngine:
                     self._context_edits.discard()
                 self._branch_start_turn = branch_start_before
                 self._known_skills, self._new_skill_lines = skills_before
-                self._current_request = current_request_before
+                self._unanswered_steers.update(
+                    index for index, _ in self._steering_applied
+                )
+                self._current_request = current_request_before | self._unanswered_steers
                 self._semantic_edges.restore(self._invocation_id, semantic_edges_before)
                 self._turn = turn_before
                 self._metrics.stop_reason = (
@@ -891,13 +901,22 @@ class RLMEngine:
         )
 
     def _deliver_supervisor_input(
-        self, *, include_queue: bool = False, notify: bool = True
+        self,
+        *,
+        include_queue: bool = False,
+        notify: bool = True,
+        new_request: bool = False,
     ) -> bool:
+        """Log pending instructions and, with ``notify``, an inbox notice. Returns
+        whether there were instructions. With ``new_request`` they replace the current
+        request instead of joining it."""
         if self._supervisor is None:
             return False
         instructions = self._supervisor.take_instructions(
             self._invocation_id, include_queue=include_queue
         )
+        if instructions and new_request:
+            self._current_request = set()
         for event in instructions:
             message, provenance = agent_input(
                 event["content"],
@@ -1106,14 +1125,21 @@ class RLMEngine:
             if not msg.tool_calls:
                 if self._steering_pending:
                     continue
-                if self._deliver_supervisor_input(include_queue=True, notify=False):
-                    continue
                 empty = not (msg.content or "").strip()
                 normal_stop = response.choices[0].finish_reason in (
                     None,
                     "stop",
                     "tool_calls",
                 )
+                answered = (
+                    normal_stop
+                    and not empty
+                    and not _looks_like_plan(msg.content or "")
+                )
+                if self._deliver_supervisor_input(
+                    include_queue=True, notify=False, new_request=answered
+                ):
+                    continue
                 if self.training_mode and empty and normal_stop:
                     self._metrics.stop_reason = "format_violation"
                     break

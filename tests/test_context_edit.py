@@ -471,6 +471,93 @@ async def test_a_message_sent_mid_turn_outlives_an_edit_that_drops_everything(se
     await engine.aclose()
 
 
+async def test_a_steer_from_a_failed_turn_is_part_of_the_next_request(session):
+    wipe = _cell(
+        "ctx = await rlm.context.load()\n"
+        "ctx[:] = [{'text': 'note'}]\n"
+        "await rlm.context.save(ctx)",
+        "c1",
+    )
+    steers: list[asyncio.Task] = []
+    failures = [RuntimeError("provider down")]
+
+    class FailingClient(_Client):
+        async def create(self, **kwargs: Any) -> DummyResponse:
+            if not steers:
+                steers.append(asyncio.create_task(engine.steer("and answer this")))
+                await asyncio.sleep(0)
+            elif failures:
+                raise failures.pop()
+            return await super().create(**kwargs)
+
+    client = FailingClient(
+        [
+            (_cell("print('working')", "c0"), 100),
+            (wipe, 200),
+            (DummyMessage(content="first answer"), 100),
+            (wipe, 200),
+            (DummyMessage(content="second answer"), 100),
+        ]
+    )
+    engine = RLMEngine(client=client, session=session, runtime_config=_config())  # type: ignore
+
+    def kept(call: int) -> list[str]:
+        sent = client.calls[call]["messages"]
+        users = [m["content"] for m in sent if m["role"] == "user"]
+        return [text for text in users if "note" not in text]
+
+    with pytest.raises(RuntimeError, match="provider down"):
+        await engine.prompt("first task")
+    assert await steers[0] == {"outcome": "injected"}
+
+    assert (await engine.prompt("continue")).answer == "first answer"
+    assert kept(2) == ["and answer this", "continue"]
+
+    # Once a turn has answered it, the steer can go like any other message.
+    assert (await engine.prompt("second task")).answer == "second answer"
+    assert kept(4) == ["second task"]
+    await engine.aclose()
+
+
+@pytest.mark.parametrize(
+    ("reply", "locked"),
+    [("task A is done", ["task B"]), ("Let me check:", ["task A", "task B"])],
+)
+async def test_instructions_after_a_final_reply_start_a_new_request(
+    session, monkeypatch, reply, locked
+):
+    client = _Client(
+        [
+            (DummyMessage(content=reply), 100),
+            (
+                _cell(
+                    "ctx = await rlm.context.load()\n"
+                    "print([r['text'] for r in ctx if r.get('locked')])",
+                    "c1",
+                ),
+                200,
+            ),
+            (DummyMessage(content="task B is done"), 100),
+        ]
+    )
+    engine = RLMEngine(client=client, session=session, runtime_config=_config())  # type: ignore
+    queue = [{"id": "b", "type": "queue", "content": "task B", "sender_id": "root"}]
+
+    def take_instructions(self, invocation_id, *, include_queue=False):
+        taken = list(queue) if include_queue else []
+        if taken:
+            queue.clear()
+        return taken
+
+    monkeypatch.setattr(
+        "rlm.supervisor.SessionTreeSupervisor.take_instructions", take_instructions
+    )
+    assert (await engine.prompt("task A")).answer == "task B is done"
+    printed = client.calls[2]["messages"][-1]["content"]
+    assert [task for task in ("task A", "task B") if task in printed] == locked
+    await engine.aclose()
+
+
 async def test_dropping_tool_results_by_role_keeps_their_calls_with_stubs(session):
     code = (
         "ctx = await rlm.context.load()\n"

@@ -474,8 +474,8 @@ the entry describes how to use the tool; the package is the code."""
 CONTEXT_EDITS_PROMPT = """## Managing your context
 Your context is yours to manage. Each tool result ends with
 `[context: ~N/M tokens; ~F fixed]`: your context's size, its limit, and the part no edit
-can remove (this system prompt and the current request), so you have about M - F tokens
-to work in. <context_limit>
+can remove (this system prompt, the current request and any message sent to you since), so
+you have about M - F tokens to work in. <context_limit>
 
 Edit it from ipython. `ctx = await rlm.context.load()` returns the messages you can edit,
 oldest first, as dicts: `i` (the message's ledger index), `role`, `text`, `tokens` (the
@@ -510,11 +510,11 @@ await rlm.context.save(ctx)
 ```
 
 The current request, and any message sent to you since, stays even when you leave it out.
-Widen or narrow the slice to where the current step began; you need no listing of the messages first. Don't pick out the
-largest messages instead: the many small ones left behind keep the context nearly full,
-so you are back at the limit within a few calls, and each edit makes your next call
-re-read everything after the first message it changes. Keep an older message only when
-the next step needs its exact text.
+Widen or narrow the slice to where the current step began; you need no listing of the
+messages first. Don't pick out the largest messages instead: the many small ones left
+behind keep the context nearly full, so you are back at the limit within a few calls, and
+each edit makes your next call re-read everything after the first message it changes. Keep
+an older message only when the next step needs its exact text.
 
 What no note records, you will have to work out again. Write it from the text it replaces,
 copy the specifics exactly, and be generous: it is small next to what it replaces.
