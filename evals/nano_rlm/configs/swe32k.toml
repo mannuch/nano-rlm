@@ -2,7 +2,7 @@
 # The gate and main files together hold 100 tasks: a seeded random draw, spread over the
 # repositories, from the tasks whose reference patch changes at least 100 lines.
 #
-#   uv run vf-eval @ configs/swe32k.toml
+#   uv run vf-run @ configs/swe32k.toml
 model = "thinkingmachines/inkling-2-small-flex"
 num_rollouts = 2
 
