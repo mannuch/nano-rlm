@@ -86,6 +86,8 @@ The guide distinguishes Python state from supervisor-owned resources and explain
 
 During a running turn, `_session/steering` (with `sessionId` and text `prompt` blocks) adds a user message at the next model step, after any tool results; running tools are not interrupted. It wakes the native `wait` tool. The request returns `injected` once the message is in the conversation, or `promptRequired` with reason `noRunningTurn` when no turn can take it; idle steering never starts a turn. Clients can set `_meta.steering.idleBehavior` to `promptRequired`.
 
+When a steer arrives while the agent writes a reply that would have ended the turn, that reply is sent as its own agent message before the steer is added, and the turn goes on. So a turn can send more than one agent message. Each is one `agent_message_chunk` with its own `messageId`; the last one is the turn's answer. A reply that is empty, cut off or only a plan is not sent.
+
 An optional `messageId` deduplicates retries within the session; reusing an ID with different content fails. Injected messages survive prompt rollback and stay in the user-request history that compaction keeps. Queued messages that cannot be applied stay unconsumed.
 
 ## Session snapshot

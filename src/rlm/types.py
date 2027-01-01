@@ -273,6 +273,8 @@ class RLMResult:
     session_dir: Path | None = None
     usage: TokenUsage = field(default_factory=TokenUsage)
     turns: NonNegativeInt = 0
+    answer_sent: bool = False
+    """Whether the engine's ``on_reply`` already received the answer."""
 
 
 @dataclass
